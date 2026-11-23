@@ -12,6 +12,7 @@
 #ifndef O2_ALIGN_TPCMAP_H
 #define O2_ALIGN_TPCMAP_H
 
+#include <algorithm>
 #include <array>
 #include <cstdint>
 #include <ostream>
@@ -28,7 +29,7 @@ struct DerivativeContext;
 
 /// Configuration of the TPC correction map residual (TPCMap)
 struct TPCMapParams : public o2::conf::ConfigurableParamHelper<TPCMapParams> {
-  std::string grid = "";  // node grid "nodes/ps=<0|1>/ny=<n>/zabs=<0|1>/x=<x nodes>/z=<z nodes>" (see TPCMapGrid); empty: no map
+  std::string grid = "";  // node grid "nodes/ps=<0|1>/ny=<n>/zabs=<0|1>[/zedge=<slope>,<zmax>]/x=<x nodes>/z=<z nodes>" (see TPCMapGrid); empty: no map
   float presigma = 0.1f; // presigma of every map parameter [cm], i.e. a ridge towards the correction applied to the clusters
   bool gauge = false;    // constrain the global modes straight tracks of the TPC alone cannot see (TPCMap::writeConstraints)
   // shift of the TPC clusters after the transformation (TPCMap::clusterShift): a fitted map and / or global modes for tests
@@ -83,7 +84,8 @@ struct TPCMapParams : public o2::conf::ConfigurableParamHelper<TPCMapParams> {
 };
 
 /// Node grid of the map residual: one set of nodes per TPC side (the sectors merged) or per sector (ps=1), non-uniform x nodes,
-/// ny uniform y/x nodes over +-tan(10 deg), non-uniform |z| (zabs=1) or |z|/x nodes; trilinear basis.
+/// ny uniform y/x nodes over +-tan(10 deg), non-uniform |z| (zabs=1) or |z|/x nodes, or with zedge=<slope>,<zmax> nodes in
+/// u = |z| / min(slope x, zmax), the fraction of the acceptance edge at that x (zabs is then ignored); trilinear basis.
 class TPCMapGrid
 {
  public:
@@ -103,12 +105,19 @@ class TPCMapGrid
   double yxNode(int iy) const { return mNY > 1 ? -mYXMax + 2 * mYXMax * iy / (mNY - 1) : 0.; }
   double zNode(int iz) const { return mZNodes[iz]; }
   bool zAbsolute() const { return mZAbsolute; }
+  bool zEdge() const { return mZEdgeSlope > 0.; }
+  /// the z coordinate of the grid at (x, |z|): |z|, |z|/x or u = |z| / min(slope x, zmax)
+  double zCoordinate(double x, double absZ) const { return zEdge() ? absZ / std::min(mZEdgeSlope * x, mZEdgeMax) : (mZAbsolute ? absZ : absZ / x); }
+  /// |z| of the z node iz at x
+  double zNodeAt(int iz, double x) const { return zEdge() ? mZNodes[iz] * std::min(mZEdgeSlope * x, mZEdgeMax) : (mZAbsolute ? mZNodes[iz] : mZNodes[iz] * x); }
   /// the 8 nodes (indices within the slot) and weights at (x, y/x, |z|); nodes beyond the grid are clamped to its edges
   void basis(double x, double yx, double absZ, int nodes[8], double weights[8]) const;
 
  private:
   bool mPerSector = false;
   bool mZAbsolute = true;
+  double mZEdgeSlope = 0.; // zedge: the acceptance edge |z| = min(slope x, zmax); slope <= 0: off
+  double mZEdgeMax = 0.;
   int mNY = 3;
   double mYXMax = 0.17632698070846498; // tan(10 deg)
   std::vector<double> mXNodes;

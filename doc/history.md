@@ -861,3 +861,8 @@ Found in a code review of `ea32487`; each one checked on the laptop.
 - `AlignParams.clsErrScaleYTPC` / `clsErrScaleZTPC` (default 1): a factor on the TPC (super)cluster error of the GPU
   parametrisation, before `extraClsErr*TPC` is added, which can only enlarge it. With the step-4 solution of run 568041
   applied, the replay gives TPC error scales of 0.79 / 0.75 (y / z) for the cosmics and 0.99 / 0.86 for the collisions.
+- TPC map grid key `zedge=<slope>,<zmax>`: the z nodes are in u = |z| / min(slope·x, zmax), the fraction of the
+  acceptance edge at that x. With |z| nodes the edge of the inner chambers (|z| ≈ 1.92·x on run 568041) cuts the cells
+  diagonally and leaves their far corners unmeasured. The 4-mode gauge then sinks into those nodes, and the tracks with
+  |tgl| 1.6–1.9 keep a TPC − ITS tgl error of −5 mrad that the map cannot follow. With `zedge=1.92,250` the grid equals the
+  |z| grid for x ≥ 130 cm and follows the edge below.

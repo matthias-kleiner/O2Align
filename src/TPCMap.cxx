@@ -34,6 +34,7 @@ bool TPCMapGrid::parse(const std::string& specification)
   }
   mXNodes.clear();
   mZNodes.clear();
+  mZEdgeSlope = mZEdgeMax = 0.;
   std::stringstream tokens(specification.substr(6));
   for (std::string token; std::getline(tokens, token, '/');) {
     const auto equal = token.find('=');
@@ -48,6 +49,16 @@ bool TPCMapGrid::parse(const std::string& specification)
       mNY = std::stoi(value);
     } else if (key == "zabs") {
       mZAbsolute = std::stoi(value) != 0;
+    } else if (key == "zedge") {
+      const auto comma = value.find(',');
+      if (comma == std::string::npos) {
+        return false;
+      }
+      mZEdgeSlope = std::stod(value.substr(0, comma));
+      mZEdgeMax = std::stod(value.substr(comma + 1));
+      if (!(mZEdgeSlope > 0. && mZEdgeMax > 0.)) {
+        return false;
+      }
     } else if (key == "x" || key == "z") {
       std::stringstream values(value);
       for (std::string node; std::getline(values, node, ',');) {
@@ -85,7 +96,7 @@ void TPCMapGrid::basis(double x, double yx, double absZ, int nodes[8], double we
   double fz = 0.;
   cellNodes(x, mXNodes, ix, fx);
   cellUniform(yx, -mYXMax, mYXMax, mNY, iy, fy);
-  cellNodes(mZAbsolute ? absZ : absZ / x, mZNodes, iz, fz);
+  cellNodes(zCoordinate(x, absZ), mZNodes, iz, fz);
   int n = 0;
   for (int a = 0; a < 2; ++a) {
     for (int b = 0; b < 2; ++b) {
@@ -167,7 +178,7 @@ void TPCMap::writeConstraints(std::ostream& os) const
           for (int iz = 0; iz < mGrid.nZ(); ++iz) {
             const double x = mGrid.xNode(ix);
             const double y = mGrid.yxNode(iy) * x;
-            const double z = zSign * (mGrid.zAbsolute() ? mGrid.zNode(iz) : mGrid.zNode(iz) * x);
+            const double z = zSign * mGrid.zNodeAt(iz, x);
             const double coef[3] = {mode == RotationZ ? -y : (mode == RadialScale ? x : 0.),
                                     mode == RotationZ ? x : (mode == RadialScale ? y : 0.),
                                     mode == ShiftZ ? 1. : (mode == ScaleZ ? z : 0.)};
