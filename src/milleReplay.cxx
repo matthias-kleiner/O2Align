@@ -27,7 +27,11 @@
 //   -tree   : mp2tree.txt of the RECORDING run (it lists the labels of all DOFs present in the records)
 //   -res    : solution to apply (millepede.res); w/o it the records are replayed at the recorded reference
 //   -con    : add the Measurement priors of this mp2con.txt to b and Hp of the parameters
-//   -groups : lines "name DOF regex", e.g. "TRD_L5_radial TX TRD/sm[0-9]+/st[0-4]/pl5"
+//   -groups : lines "name DOF regex", e.g. "TRD_L5_radial TX TRD/sm[0-9]+/st[0-4]/pl5", or "name @file": a weighted group, the file
+//             with lines "label coefficient" (the group's derivative = sum of coefficient x derivative), e.g. a global mode
+//   -param  : mp2param.txt: names of the labels the tree does not list (the TPC map nodes)
+//   -meas   : per class of measurement rows (detector / layer x the translation DOF it measures; the MS kinks): the fitted
+//             residuals and sqrt(sum w r^2 / sum (1 - h)), h the row's leverage in the local fit = the error scale -> out_meas.txt
 //   -sel    : accumulate the per-parameter pressure only for the volumes matching this regex (default: all)
 //   -pv     : "no" or "only": accumulate only the records without / with vertex labels (default: both)
 //   -pt     : "min,max": keep only the records all of whose tracks have an estimated pT in [min,max) GeV; the pT is
@@ -59,7 +63,9 @@ struct LabelInfo {
   int slot = -1; // calibration time slot, -1 for rigid-body DOFs
   bool isMV = false;
   bool selected = true;
-  std::vector<int> groups;
+  std::vector<std::pair<int, double>> groups; // (group index, coefficient of this label in the group's derivative)
+  int depth = 0;         // number of '/' in vol: the deeper volume classifies a measurement row (-meas)
+  std::string measClass; // "<detector> <DOF>" for the translation-like DOFs (-meas), empty otherwise
 };
 
 struct Prior {
@@ -68,7 +74,8 @@ struct Prior {
 };
 
 struct Options {
-  std::string tree, res, con, groups, sel, out;
+  std::string tree, res, con, groups, sel, out, param;
+  bool meas = false; // accumulate the measurement classes (out_meas.txt)
   std::vector<std::string> inputs;
   int nDW = 4;
   double dwCut = 0.15, chi2Cut = 1.;
@@ -98,8 +105,42 @@ struct FileStat {
   double chi2[2] = {0, 0}, ndf[2] = {0, 0};
 };
 
+// one class of measurement rows (-meas): sums over the rows of the accepted records after the final local fit
+struct MeasAcc {
+  static constexpr int NH = 2000;         // histogram of |pull| in bins of HW
+  static constexpr double HW = 0.01;
+  long n = 0;
+  double sumR = 0, sumR2 = 0, sumSig = 0; // fitted residual, its square, the error [cm]
+  double sumWR2 = 0, sumOneMinusH = 0;    // sum w r^2 and its expectation sum (1 - h), h = w d^T A^-1 d
+  std::vector<long> hist = std::vector<long>(NH + 1, 0); // |r| / (sigma sqrt(1 - h0)), h0 = d^T A^-1 d / sigma^2; last bin = overflow
+  void add(const MeasAcc& o)
+  {
+    n += o.n;
+    sumR += o.sumR;
+    sumR2 += o.sumR2;
+    sumSig += o.sumSig;
+    sumWR2 += o.sumWR2;
+    sumOneMinusH += o.sumOneMinusH;
+    for (int i = 0; i <= NH; i++) {
+      hist[i] += o.hist[i];
+    }
+  }
+  double medianPull() const
+  {
+    long half = (n + 1) / 2, cum = 0;
+    for (int i = 0; i <= NH; i++) {
+      cum += hist[i];
+      if (cum >= half) {
+        return (i + 0.5) * HW;
+      }
+    }
+    return NH * HW;
+  }
+};
+
 struct Accumulator {
   std::unordered_map<int, ParAcc> pars;
+  std::map<std::string, MeasAcc> meas;
   std::vector<ParAcc> groups;
   std::vector<double> groupH; // nG x nG profiled curvature between groups, diagonal = groups[i].hp
   std::vector<FileStat> files;
@@ -151,6 +192,68 @@ std::unordered_map<int, LabelInfo> readLabelTree(const std::string& fn)
     }
   }
   return labels;
+}
+
+// mp2param.txt lines "label value presigma ! V|F <DOF> <name ...>": names of the labels which the tree does not list
+// (e.g. the TPC map nodes, "dX TPC map slot 0 node 0"); the tree's entries are kept
+void readParamNames(const std::string& fn, std::unordered_map<int, LabelInfo>& labels)
+{
+  if (fn.empty()) {
+    return;
+  }
+  std::ifstream in(fn);
+  if (!in) {
+    fprintf(stderr, "cannot open %s\n", fn.c_str());
+    exit(1);
+  }
+  std::string line;
+  while (std::getline(in, line)) {
+    const auto ib = line.find('!');
+    if (ib == std::string::npos) {
+      continue;
+    }
+    std::istringstream ls(line.substr(0, ib)), lc(line.substr(ib + 1));
+    long lab;
+    std::string vf, dof, name;
+    if (!(ls >> lab) || !(lc >> vf >> dof) || labels.count(lab)) {
+      continue;
+    }
+    std::getline(lc >> std::ws, name);
+    LabelInfo li;
+    li.vol = name;
+    li.dof = dof;
+    labels[lab] = li;
+  }
+}
+
+// the class of the measurement rows a translation-like DOF classifies (-meas): "<detector> <DOF>", the ITS per layer;
+// empty for rotations, calibrations and the translations along the normal of the measurement plane, which enter the y
+// and the z rows alike with the track slopes: the TPC map's dX (radial), the ITS stave TY (local y = the sensor normal,
+// x = r-phi, z = beam) and the TOF plate TZ (the supermodule frame: x = r-phi, y = beam, z = radial)
+void setMeasClass(LabelInfo& li)
+{
+  li.depth = std::count(li.vol.begin(), li.vol.end(), '/');
+  static const std::vector<std::string> transl = {"TX", "TY", "TZ", "dY", "dZ", "X", "Y", "Z"};
+  if (std::find(transl.begin(), transl.end(), li.dof) == transl.end()) {
+    return;
+  }
+  std::string det;
+  if (li.vol.rfind("ITS/ITSULayer", 0) == 0) {
+    if (li.dof == "TY" && li.vol.find("ITSUStave") != std::string::npos) {
+      return;
+    }
+    det = "ITS_L" + li.vol.substr(13, 1);
+  } else if (li.vol.rfind("TPC map", 0) == 0) {
+    det = "TPC";
+  } else if (li.isMV) {
+    det = "PV";
+  } else {
+    det = li.vol.substr(0, li.vol.find('/'));
+    if (det == "TOF" && li.dof == "TZ" && li.vol.find("/plate") != std::string::npos) {
+      return;
+    }
+  }
+  li.measClass = det + " " + li.dof;
 }
 
 // millepede.res: "label value presigma ..." after a header line
@@ -221,17 +324,39 @@ std::vector<std::string> readGroups(const std::string& fn, std::unordered_map<in
   while (std::getline(in, line)) {
     std::istringstream ls(line);
     std::string name, dof, rx;
-    if (!(ls >> name >> dof >> rx) || name[0] == '#') {
+    if (!(ls >> name >> dof) || name[0] == '#') {
       continue;
     }
-    const std::regex re(rx);
     const int ig = names.size();
-    names.push_back(name + " " + dof + " " + rx);
     int nm = 0;
-    for (auto& [lab, li] : labels) {
-      if (li.dof == dof && std::regex_match(li.vol, re)) {
-        li.groups.push_back(ig);
+    if (dof[0] == '@') { // weighted group: lines "label coefficient" in the file
+      names.push_back(name + " " + dof);
+      std::ifstream wf(dof.substr(1));
+      if (!wf) {
+        fprintf(stderr, "cannot open %s\n", dof.substr(1).c_str());
+        exit(1);
+      }
+      long lab;
+      double c;
+      while (wf >> lab >> c) {
+        auto [it, isNew] = labels.try_emplace(lab);
+        if (isNew) {
+          it->second.selected = false; // a label of the records the tree / param names do not list
+        }
+        it->second.groups.push_back({ig, c});
         nm++;
+      }
+    } else {
+      if (!(ls >> rx)) {
+        continue;
+      }
+      const std::regex re(rx);
+      names.push_back(name + " " + dof + " " + rx);
+      for (auto& [lab, li] : labels) {
+        if (li.dof == dof && std::regex_match(li.vol, re)) {
+          li.groups.push_back({ig, 1.});
+          nm++;
+        }
       }
     }
     fprintf(stderr, "group %s: %d labels\n", names.back().c_str(), nm);
@@ -343,6 +468,7 @@ class RecordProcessor
   void applySolution();
   bool fitLocals(double& chi2, int& ndf, double& dwFrac);
   void accumulatePressure(Accumulator& acc);
+  void accumulateMeasurements(Accumulator& acc);
   void addGroupCross(const std::vector<std::pair<int, double>>& rowPars, double w, Accumulator& acc) const;
   void subtractGroupCrossProfile(Accumulator& acc) const;
   const LabelInfo* info(int lab) const
@@ -364,7 +490,8 @@ class RecordProcessor
   std::vector<int> mLocIdx; // local label -> index, -1 if absent
   std::vector<int> mLocUsed;
   int mNLoc = 0;
-  std::vector<double> mA, mX;
+  std::vector<double> mA, mX, mV;
+  std::vector<std::pair<const std::string*, double>> mClassG; // -meas: summed |g| per class of a row
   std::unordered_map<int, int> mParSlot; // parameter key (label, or -1-group) -> slot in the per-record buffers
   std::vector<int> mSlotKey;
   std::vector<std::vector<double>> mU;
@@ -624,6 +751,77 @@ bool RecordProcessor::fitLocals(double& chi2, int& ndf, double& dwFrac)
   return true;
 }
 
+// -meas: the rows of an accepted record after the final local fit, by class (LabelInfo::measClass of the deepest volume
+// among the row's translation-like labels with the largest summed |g|; "kink" = the multiple-scattering rows, which
+// carry no global derivative). With the Cholesky factor of the last pass (A = L L^T), the leverage of a row is
+// h = w d^T A^-1 d = w |L^-1 d|^2 and E[w r_fit^2] = 1 - h for errors that describe the data.
+void RecordProcessor::accumulateMeasurements(Accumulator& acc)
+{
+  const int nl = mNLoc;
+  auto& classG = mClassG;
+  for (size_t ir = 0; ir < mNRows; ir++) {
+    const auto& r = mRows[ir];
+    if (r.sig <= 0 || r.loc.empty()) {
+      continue;
+    }
+    static const std::string kink = "kink", noClass = "other";
+    const std::string* cls = &kink;
+    if (!r.glo.empty()) {
+      int depth = -1;
+      classG.clear();
+      for (const auto& [lab, g] : r.glo) {
+        const LabelInfo* li = info(lab);
+        if (!li || li->measClass.empty() || li->depth < depth) {
+          continue;
+        }
+        if (li->depth > depth) {
+          depth = li->depth;
+          classG.clear();
+        }
+        auto it = std::find_if(classG.begin(), classG.end(), [&](const auto& c) { return *c.first == li->measClass; });
+        if (it == classG.end()) {
+          classG.push_back({&li->measClass, std::fabs(g)});
+        } else {
+          it->second += std::fabs(g);
+        }
+      }
+      cls = &noClass;
+      double best = -1;
+      for (const auto& [c, s] : classG) {
+        if (s > best) {
+          best = s, cls = c;
+        }
+      }
+    }
+    int k0 = nl;
+    mV.assign(nl, 0.);
+    for (const auto& [l, d] : r.loc) {
+      const int i = mLocIdx[l];
+      mV[i] = d;
+      k0 = std::min(k0, i);
+    }
+    double q = 0; // d^T A^-1 d = |L^-1 d|^2, forward substitution from the first non-zero element
+    for (int i = k0; i < nl; i++) {
+      double s = mV[i];
+      for (int k = k0; k < i; k++) {
+        s -= mA[(size_t)i * nl + k] * mV[k];
+      }
+      mV[i] = s / mA[(size_t)i * nl + i];
+      q += mV[i] * mV[i];
+    }
+    auto& m = acc.meas[*cls];
+    const double h = r.w * q, h0 = q / (r.sig * r.sig);
+    m.n++;
+    m.sumR += r.rfit;
+    m.sumR2 += r.rfit * r.rfit;
+    m.sumSig += r.sig;
+    m.sumWR2 += r.w * r.rfit * r.rfit;
+    m.sumOneMinusH += 1. - h;
+    const double pull = std::fabs(r.rfit) / r.sig / std::sqrt(std::max(0.05, 1. - h0));
+    m.hist[std::min(MeasAcc::NH, (int)(pull / MeasAcc::HW))]++;
+  }
+}
+
 // b, Hu and the profiled Hp of every selected label and group of an accepted record
 void RecordProcessor::accumulatePressure(Accumulator& acc)
 {
@@ -662,13 +860,13 @@ void RecordProcessor::accumulatePressure(Accumulator& acc)
       if (li->selected) {
         rowPars.push_back({slotOf(lab), g});
       }
-      for (int ig : li->groups) {
+      for (const auto& [ig, c] : li->groups) {
         const int s = slotOf(-1 - ig);
         auto it = std::find_if(rowPars.begin(), rowPars.end(), [s](const auto& p) { return p.first == s; });
         if (it == rowPars.end()) {
-          rowPars.push_back({s, g});
+          rowPars.push_back({s, c * g});
         } else {
-          it->second += g;
+          it->second += c * g;
         }
       }
     }
@@ -798,6 +996,9 @@ void RecordProcessor::processFile(const std::string& fn, Accumulator& acc)
     }
     st.chi2[cat] += chi2;
     st.ndf[cat] += ndf;
+    if (mOpt.meas) {
+      accumulateMeasurements(acc);
+    }
     accumulatePressure(acc);
   }
   fclose(f);
@@ -886,6 +1087,17 @@ void writeOutput(const Options& opt, const Accumulator& acc, const std::unordere
   }
   fclose(fg);
   writeGroupMatrix(opt, acc, groupNames);
+  if (opt.meas) {
+    FILE* fm = fopen((opt.out + "_meas.txt").c_str(), "w");
+    fprintf(fm, "# class rows <r_fit>[um] rms(r_fit)[um] <sigma>[um] sum(w r^2) sum(1-h) scale=sqrt(sum(w r^2)/sum(1-h)) madScale=median|pull|/0.6745\n");
+    for (const auto& [cls, m] : acc.meas) {
+      const double mean = m.n ? m.sumR / m.n : 0.;
+      fprintf(fm, "%-12s %10ld %+9.2f %9.2f %9.2f %.6e %.6e %7.4f %7.4f\n", cls.c_str(), m.n, 1e4 * mean,
+              1e4 * std::sqrt(std::max(0., m.n ? m.sumR2 / m.n - mean * mean : 0.)), m.n ? 1e4 * m.sumSig / m.n : 0., m.sumWR2, m.sumOneMinusH,
+              m.sumOneMinusH > 0 ? std::sqrt(m.sumWR2 / m.sumOneMinusH) : 0., m.medianPull() / 0.6745);
+    }
+    fclose(fm);
+  }
 }
 
 Options parseArgs(int argc, char** argv)
@@ -906,6 +1118,10 @@ Options parseArgs(int argc, char** argv)
       o.res = next();
     } else if (a == "-con") {
       o.con = next();
+    } else if (a == "-param") {
+      o.param = next();
+    } else if (a == "-meas") {
+      o.meas = true;
     } else if (a == "-groups") {
       o.groups = next();
     } else if (a == "-sel") {
@@ -942,7 +1158,8 @@ Options parseArgs(int argc, char** argv)
   }
   if (o.tree.empty() || o.out.empty() || o.inputs.empty()) {
     fprintf(stderr, "usage: o2-dev-mille-replay -tree mp2tree.txt [-res millepede.res] [-con mp2con.txt] [-groups groups.txt] [-sel regex]\n"
-                    "       [-dw 4] [-dwcut 0.15] [-cut 1] [-maxloc 1500] [-maxrec N] [-pv no|only] [-pt min,max] [-j 8] -o outPrefix file1.bin [file2.bin ...]\n");
+                    "       [-param mp2param.txt] [-meas] [-dw 4] [-dwcut 0.15] [-cut 1] [-maxloc 1500] [-maxrec N] [-pv no|only] [-pt min,max] [-j 8]\n"
+                    "       -o outPrefix file1.bin [file2.bin ...]\n");
     exit(1);
   }
   return o;
@@ -954,6 +1171,10 @@ int main(int argc, char** argv)
 {
   const Options opt = parseArgs(argc, argv);
   auto labels = readLabelTree(opt.tree);
+  readParamNames(opt.param, labels);
+  for (auto& [lab, li] : labels) {
+    setMeasClass(li);
+  }
   if (!opt.sel.empty()) {
     const std::regex re(opt.sel);
     for (auto& [lab, li] : labels) {
@@ -991,6 +1212,9 @@ int main(int argc, char** argv)
   for (auto& a : accs) {
     for (const auto& [lab, p] : a.pars) {
       total.pars[lab].add(p);
+    }
+    for (const auto& [cls, m] : a.meas) {
+      total.meas[cls].add(m);
     }
     for (size_t i = 0; i < a.groups.size(); i++) {
       total.groups[i].add(a.groups[i]);

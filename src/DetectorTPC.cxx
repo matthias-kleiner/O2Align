@@ -192,6 +192,8 @@ std::array<float, 3> superClusterCov(const o2::gpu::GPUParam& tpcParam, const Su
     cov[0] *= fact;
     cov[2] *= fact;
   }
+  cov[0] *= params.clsErrScaleYTPC * params.clsErrScaleYTPC;
+  cov[2] *= params.clsErrScaleZTPC * params.clsErrScaleZTPC;
   cov[0] += params.extraClsErrYTPC * params.extraClsErrYTPC;
   cov[2] += params.extraClsErrZTPC * params.extraClsErrZTPC;
   return cov;

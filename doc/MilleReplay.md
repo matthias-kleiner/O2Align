@@ -81,7 +81,9 @@ o2-dev-mille-replay -tree <recording>/mp2tree.txt -res <fit>/millepede.res -grou
 | `-tree` | `mp2tree.txt` of the recording run: it lists the labels of every DOF present in the records (the tree of a later, more restricted fit omits the fixed ones) |
 | `-res` | solution to apply; without it the records are replayed at the recorded reference |
 | `-con` | add the `Measurement` priors of an `mp2con.txt` to b and Hp |
-| `-groups` | lines `name DOF regex`, e.g. `TRD_L5_radial TX TRD/sm[0-9]+/st[0-4]/pl5`; `#` starts a comment |
+| `-groups` | lines `name DOF regex`, e.g. `TRD_L5_radial TX TRD/sm[0-9]+/st[0-4]/pl5`, or `name @file`: a weighted group, the file with lines `label coefficient` (the group's derivative is Σ coefficient × derivative, e.g. a global mode or the difference of two solutions); `#` starts a comment |
+| `-param` | `mp2param.txt`: names (`! V\|F <DOF> <name>`) of the labels the tree does not list, e.g. the TPC map nodes |
+| `-meas` | accumulate the measurement classes → `<out>_meas.txt` (below); costs a forward substitution per row |
 | `-sel` | accumulate per-parameter results only for the volumes matching the regex (default: all); groups are always accumulated |
 | `-dw`, `-dwcut`, `-cut` | pede's `outlierdownweighting`, `dwfractioncut` and the final χ² cut factor |
 | `-maxloc`, `-maxrec` | skip records with more local parameters; process at most N records per file |
@@ -109,6 +111,7 @@ All the sums are additive over input files.
 | `<out>_pars.txt` | per label: volume, DOF, time slot, solution value, records, rows, b, Hu (w/o profiling), Hp, b/Hp, b²/Hp (cm, rad) |
 | `<out>_groups.txt` | the same per group |
 | `<out>_groupH.txt` | `# i name` lines, the vector b of the groups (line `b`), then the nG × nG profiled curvature matrix between groups (lines `H<i>`), H_ab = Σ w·g_a·g_b − u_aᵀA⁻¹u_b, whose diagonal is the Hp of `_groups.txt`; priors are not included |
+| `<out>_meas.txt` | with `-meas`, per class of measurement rows: rows, mean and rms of the fitted residual, mean σ, Σ w r², Σ (1 − h) and the error scale √(Σ w r² / Σ (1 − h)), the median-based scale median\|pull\|/0.6745 (pull = r / (σ √(1 − h₀)), h₀ = dᵀA⁻¹d/σ²). h = w dᵀA⁻¹d is the row's leverage in the final local fit, so Σ (1 − h) is what Σ w r² should be for errors that describe the data. A row's class is the detector (the ITS per layer) and the translation DOF of the deepest volume among its labels with the largest Σ\|g\|, leaving out the translations along the measurement plane's normal (TPC map `dX`, ITS stave `TY`, TOF plate `TZ`): `ITS_L3 TX` = r-phi, `ITS_L3 TZ` = beam, `TPC dY` / `dZ`, `TOF TX` = r-phi / `TY` = beam, `PV X` / `Y` / `Z`; rows without a global derivative are the multiple-scattering kinks (`kink`, whose median-based scale is meaningless: their leverage is close to 1) |
 
 Each parameter is in the frame of its volume's DOF set. For TRD chambers that is the sensor frame (`TX` radial, `TY` rφ,
 `TZ` along the beam), while for TRD supermodules it is the TGeo frame, see [DOFConfig_rules.md](DOFConfig_rules.md#trd-alignable-match-strings).

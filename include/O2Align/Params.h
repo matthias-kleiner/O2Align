@@ -88,6 +88,7 @@ struct Params : public o2::conf::ConfigurableParamHelper<Params> {
   int residualTrackStep = 1;         // every n-th track of a TF
   bool residualValidatedOnly = true; // only the tracks validated by TrackInterpolation::validateTrack (filterFlag 0)
   float residualMinPt = 0.f;         // [GeV] min pt of the ITS track (<= 0: no cut)
+  bool residualRejectCECross = false; // drop the tracks crossing the central electrode: TPC clusters not flagged by validateTrack in A- and in C-side sectors
   float residualITSSigma = 0.0005f;  // [cm] ITS cluster error (y and z) before extraClsErrY/ZITS: the files carry no cluster topology
   float residualVertexSigmaXY = 0.f; // [cm] transverse error of the primary vertex point (<= 0: no vertex point; the files carry no covariance)
   float residualVertexSigmaZ = 0.f;  // [cm] its z error (<= 0: residualVertexSigmaXY)
@@ -158,6 +159,8 @@ struct Params : public o2::conf::ConfigurableParamHelper<Params> {
   // extra systematic errors of the non-ITS measurements
   float extraClsErrYTPC = 0.f;
   float extraClsErrZTPC = 0.f;
+  float clsErrScaleYTPC = 1.f; // factor on the TPC (super)cluster error from the GPU parametrisation, before extraClsErrY/ZTPC is added
+  float clsErrScaleZTPC = 1.f;
   float extraClsErrYTRD = 0.f;
   float extraClsErrZTRD = 0.f;
   float extraClsErrYTOF = 0.f;

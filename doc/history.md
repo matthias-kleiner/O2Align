@@ -842,3 +842,22 @@ Found in a code review of `ea32487`; each one checked on the laptop.
   has −0.2 mrad. It matches the −2.1 mrad already in the TOF CCDB alignment.
 - The mean-vertex slopes fitted at IBEdge (−0.07, +0.03…−0.07 mrad relative to the recorded ones) are measured by the ITS.
   They follow the ITS (IB) axis and say nothing about the ITS tilt relative to the true beam.
+
+## 2026-11-23: residual-ext CE crossers, replay error scales and weighted groups
+
+- `AlignParams.residualRejectCECross` (default off) drops residual-ext tracks with TPC clusters in A- and C-side sectors.
+  The residual files' clusters are transformed with the vertex time. A track-time error then moves the A clusters by
+  +vD·δt and the C clusters by −vD·δt. A one-sided track carries that as one shift, which the base maps (made from the same
+  tracks and times) absorb. For a crosser it is a step at the central electrode that no track follows. On run 568041 the
+  crossers' TPC residuals were +0.36 / −0.19 mm (A / C) against ±0.03 mm for one-sided tracks at |z| < 30 cm. They are 0.04 %
+  of the tracks (laptop smoke, window 001: 7 of 20 056).
+- `o2-dev-mille-replay -meas`: per class of measurement rows (detector, ITS per layer, × the translation DOF the row
+  measures; the multiple-scattering kinks), the fitted residuals after the solution and the error scale
+  √(Σ w r² / Σ (1 − h)), h the row's leverage in the local fit. The debug trees' pulls are taken before the alignment and
+  include its misalignment; this is the error scale that the fit itself sees. `-param mp2param.txt` names the labels the tree
+  does not list (the TPC map nodes).
+- `-groups` lines `name @file` (file: `label coefficient`): a group along a given direction, e.g. the difference of two
+  solutions or a global mode, so that `_groupH.txt` tells whether its parts compensate in a data set.
+- `AlignParams.clsErrScaleYTPC` / `clsErrScaleZTPC` (default 1): a factor on the TPC (super)cluster error of the GPU
+  parametrisation, before `extraClsErr*TPC` is added, which can only enlarge it. With the step-4 solution of run 568041
+  applied, the replay gives TPC error scales of 0.79 / 0.75 (y / z) for the cosmics and 0.99 / 0.86 for the collisions.

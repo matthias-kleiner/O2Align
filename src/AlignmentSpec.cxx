@@ -92,6 +92,7 @@
 #include "O2Align/TPCMap.h"
 #include "O2Align/TPCClusterCorrections.h"
 #include "O2Align/ResidualReader.h"
+#include "DataFormatsTPC/Constants.h"
 #include "O2Align/DetectorTRD.h"
 #include "O2Align/DetectorTOF.h"
 
@@ -246,6 +247,18 @@ gbl::Matrix5d toGBLOrder(const gbl::Matrix5d& jacALICE)
     }
   }
   return jacGBL;
+}
+
+/// a residual track crossing the central electrode: TPC clusters not flagged by validateTrack in an A-side (0-17) and a C-side (18-35) sector
+bool crossesCentralElectrode(const ResidualTrack& trk)
+{
+  bool sideA = false, sideC = false;
+  for (const auto& c : trk.tpc) {
+    if (!c.rejected) {
+      (c.sector < o2::tpc::constants::MAXSECTOR / 2 ? sideA : sideC) = true;
+    }
+  }
+  return sideA && sideC;
 }
 } // namespace
 
@@ -494,6 +507,7 @@ class AlignmentSpec final : public Task
   bool mCosmicsExt{false};                     // read TrackCosmicsExtended instead of the collision data
   bool mResidualExt{false};                    // read the collision tracks from the TPC unbinned residuals (AlignParams.residualFiles), no DPL data input
   uint64_t mResidualTFNoMap = 0;               // residual-ext TFs skipped: no window of the static TPC map list contains their time
+  uint64_t mResidualCECross = 0;               // residual-ext tracks dropped as central-electrode crossers (AlignParams.residualRejectCECross)
   std::vector<int> mTrackSources;
   int mNThreads{1};
   std::string mConfMacro{};                    // optional user macro configuring the detectors
@@ -1529,6 +1543,10 @@ void AlignmentSpec::processResidualExt()
         if ((par.residualValidatedOnly && trk.filterFlag != 0) || (par.residualMinPt > 0.f && trk.itsOuter.getPt() < par.residualMinPt)) {
           continue;
         }
+        if (par.residualRejectCECross && crossesCentralElectrode(trk)) {
+          ++mResidualCECross;
+          continue;
+        }
         auto& resTrack = resTracks.emplace_back();
         resTrack.gid = GTrackID(static_cast<uint32_t>(it), GTrackID::ITSTPC);
         if (!(withTables ? prepareResidualTrackWithTables(trk, useVertex, resTrack) : prepareResidualTrack(trk, useVertex, resTrack))) {
@@ -1551,6 +1569,9 @@ void AlignmentSpec::processResidualExt()
   }
   if (mResidualTFNoMap) {
     LOGP(info, "residual-ext: {} TFs without a TPC map (time outside the windows of the map list)", mResidualTFNoMap);
+  }
+  if (par.residualRejectCECross) {
+    LOGP(info, "residual-ext: {} tracks dropped as central-electrode crossers (TPC clusters on both sides)", mResidualCECross);
   }
   if (mTFNoScaler) {
     LOGP(info, "{} TFs without a TPC scaler object (derivative map on: skipped)", mTFNoScaler);
