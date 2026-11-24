@@ -276,10 +276,11 @@ class AlignmentSpec final : public Task
     double lostWeightSum{0}; // sum of the lost weights of the accepted fits
     int ndfSum{0};           // sum of the ndf of the accepted fits
     int lastMSLost{0};       // trajectories whose step to the last point could not be split: its material is not accounted
+    int msExtra{0};          // steps given the extra scattering of Params::msExtraX2X0
     void print(const std::string& prefix) const
     {
-      LOGP(info, "\t{} GBL SUMMARY: fitted {}, constr.failed {}, fit failed {}, chi2Ndf rej {}, prop.failed {} GBL Chi2/Ndf = {:.3f}, LostWeight = {:.3f}, last-step MS lost {}",
-           prefix, fit, construct, fitFail, chi2Rej, failedProp, ndfSum ? chi2Sum / ndfSum : -1., lostWeightSum, lastMSLost);
+      LOGP(info, "\t{} GBL SUMMARY: fitted {}, constr.failed {}, fit failed {}, chi2Ndf rej {}, prop.failed {} GBL Chi2/Ndf = {:.3f}, LostWeight = {:.3f}, last-step MS lost {}, MS-extra steps {}",
+           prefix, fit, construct, fitFail, chi2Rej, failedProp, ndfSum ? chi2Sum / ndfSum : -1., lostWeightSum, lastMSLost, msExtra);
     }
   };
 
@@ -2560,12 +2561,25 @@ bool AlignmentSpec::fillGBLPoints(Track& resTrack, int ipStart, bool skipFirstMe
             refLin->invert();
           }
         }
+        const double rFrom = wTrk.getR();
         if (!prop->propagateToAlphaX(wTrk, refLin, alphaTo, xTo, false, mParams->maxSnp, mParams->maxStep, 1, static_cast<o2::base::PropagatorD::MatCorrType>(mParams->corrType), &lt, eLossSign)) {
           ++gblStat.failedProp;
           logFail("step");
           return false;
         }
-        msErrOut = its::math_utils::MSangle(wTrk.getPID().getMass(), wTrk.getP(), lt.getX2X0());
+        double x2x0 = lt.getX2X0();
+        if (mParams->msExtraX2X0 > 0.f && mParams->msExtraRMax > mParams->msExtraRMin) { // test: material missing from the LUT (Params::msExtraX2X0)
+          const double at = std::abs(wTrk.getTgl());
+          if (at >= mParams->msExtraTglMin && at < mParams->msExtraTglMax) {
+            const double r0 = std::min(rFrom, double(wTrk.getR())), r1 = std::max(rFrom, double(wTrk.getR()));
+            const double overlap = std::min(r1, double(mParams->msExtraRMax)) - std::max(r0, double(mParams->msExtraRMin));
+            if (overlap > 0.) {
+              x2x0 += mParams->msExtraX2X0 * overlap / (mParams->msExtraRMax - mParams->msExtraRMin);
+              ++gblStat.msExtra;
+            }
+          }
+        }
+        msErrOut = its::math_utils::MSangle(wTrk.getPID().getMass(), wTrk.getP(), x2x0);
         jacGBL = toGBLOrder(jacALICE);
         return true;
       };

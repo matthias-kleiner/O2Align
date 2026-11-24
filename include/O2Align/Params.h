@@ -152,6 +152,15 @@ struct Params : public o2::conf::ConfigurableParamHelper<Params> {
   // lever arm GBL uses between the surrounding measurements. Must have splitMSThreshold >= minMS.
   float splitMSThreshold = 5e-3f; // minimum scattering angle (rad) of the full step to warrant splitting
   float splitMSStepMinDX = 5.f;   // minimum radial gap (cm) of the full step to warrant splitting
+  // extra multiple scattering (test of material missing from the LUT, e.g. the TPC inner containment vessel's drum end / seal ring /
+  // support cone at r 57-74 cm): tracks with msExtraTglMin <= |tgl| < msExtraTglMax get msExtraX2X0 more X/X0 (along the track, for
+  // the whole radial window msExtraRMin..msExtraRMax) on the scatterers of the steps crossing that window, in proportion to the radial
+  // overlap of each step with it. Only the scattering angle changes, not the energy loss. 0: off.
+  float msExtraX2X0 = 0.f;
+  float msExtraRMin = 56.f;    // [cm]
+  float msExtraRMax = 75.f;    // [cm]
+  float msExtraTglMin = 1.1f;
+  float msExtraTglMax = 1.45f;
 
   // per chip extra error
   float extraClsErrYITS[7] = {0.001, 0.001, 0.001, 0.001, 0.001, 0.001, 0.001};

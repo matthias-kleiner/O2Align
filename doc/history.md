@@ -866,3 +866,15 @@ Found in a code review of `ea32487`; each one checked on the laptop.
   diagonally and leaves their far corners unmeasured. The 4-mode gauge then sinks into those nodes, and the tracks with
   |tgl| 1.6–1.9 keep a TPC − ITS tgl error of −5 mrad that the map cannot follow. With `zedge=1.92,250` the grid equals the
   |z| grid for x ≥ 130 cm and follows the edge below.
+
+## 2026-11-24: extra multiple scattering at a radial window (test of material missing from the LUT)
+
+- `AlignParams.msExtraX2X0` (default 0 = off) with `msExtraRMin` / `msExtraRMax` (56 / 75 cm) and `msExtraTglMin` / `msExtraTglMax`
+  (1.1 / 1.45): tracks in that |tgl| band get that much more X/X0 on the scatterers of the GBL steps that cross the radial window, in
+  proportion to each step's radial overlap with it. Only the scattering angle changes; the energy loss stays the LUT's.
+- Why: the material LUT under-describes the TPC inner containment vessel (drum end, seal ring and support cone, r 57–74 cm), which
+  tracks with |tgl| ≈ 1.17–1.45 cross. On run 568041 the step-4 TPC map moves the DCA z of the |tgl| 1.1–1.3 tracks with every change
+  of its z grid. The GBL kink pulls of the collision arm, at the first TPC point (which takes the outer part of the ITS–TPC gap
+  material), rise from 0.7–0.9 at |tgl| < 1.1 to 1.1–1.4 at |tgl| 1.1–1.6 (robust width, pT 0.5–1 GeV); the ITS outer-barrel kinks
+  do not. Too little scattering there over-weights the TPC–ITS link of exactly the tracks whose TPC part the map has to correct.
+- The GBL summary line counts the steps given the extra scattering ("MS-extra steps").
