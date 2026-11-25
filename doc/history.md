@@ -878,3 +878,15 @@ Found in a code review of `ea32487`; each one checked on the laptop.
   material), rise from 0.7–0.9 at |tgl| < 1.1 to 1.1–1.4 at |tgl| 1.1–1.6 (robust width, pT 0.5–1 GeV); the ITS outer-barrel kinks
   do not. Too little scattering there over-weights the TPC–ITS link of exactly the tracks whose TPC part the map has to correct.
 - The GBL summary line counts the steps given the extra scattering ("MS-extra steps").
+
+## 2026-11-25: cosmics TPC cluster cut in |z| (`cosmTPCMaxAbsZ`)
+
+- `AlignParams.cosmTPCMaxAbsZ` [cm] (default 0 = off): the cosmics use only the TPC clusters with |z| below it; together with
+  `cosmTPCMaxZOverR` the cut is |z| < min(value, ratio · r).
+- Why: the |z| < r cut of the cosmics (`cosmTPCMaxZOverR = 1`, chosen 11-11 because the clusters beyond fitted badly on the then
+  correction map) removes 16 % of their TPC points, the only non-vertex tracks at |z|/r > 1. Without it, on run 568041 the joint step-4
+  map follows the cosmics and the ITS-anchored DCA test gets worse (DCA z 0.39 → 0.59 mm). Split into dX, dZ and the combination that
+  tracks from the vertex see (dZ − (z/r)·dX), most of the change lies along the vertex rays, invisible to the collisions; the visible
+  part that conflicts with them sits near the readout (|z| ≳ 200 cm) and in the inner chambers at |z|/r ≳ 1.25. The new key cuts the
+  readout end alone, so that the rest of the cosmics' clusters stay in the fit.
+

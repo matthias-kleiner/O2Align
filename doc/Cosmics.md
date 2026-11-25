@@ -36,8 +36,8 @@ Energy loss is propagated with the default sign (along the parametrisation), not
 ## Clean selection (PbPb cosmics, TPC map fit)
 
 Off by default (`AlignParams`): `cosmRequireTOFPair`, `cosmRejectNearBeam`, `cosmMinP` [GeV], `cosmMaxDTimeTOF` [mus]
-(|TOF time - matcher's time|), `cosmTPCMaxZOverR` (only the TPC clusters with |z| < value * r are used: a correction map made of
-collision tracks is not constrained outside of their acceptance), `cosmNoTOFMaxTPCOcc` (cosmics without a TOF pair accepted below this
+(|TOF time - matcher's time|), `cosmTPCMaxZOverR` (only the TPC clusters with |z| < value * r are used) and `cosmTPCMaxAbsZ` [cm] (only the TPC
+clusters with |z| < value; both set: |z| < the smaller of the two), `cosmNoTOFMaxTPCOcc` (cosmics without a TOF pair accepted below this
 TPC occupancy, if the error of the matcher's time is below `cosmNoTOFMaxTimeErr`, i.e. the time comes from the crossing of the central electrode), `cosmNearBeamMaxChi2Match` (near-beam cosmics kept if their halves match: the others are mostly pairs of collision tracks). The debug tree carries the selection variables of each cosmic
 (`DbgTrack::cosm`, see [DebugInfo.md](DebugInfo.md)).
 

@@ -527,8 +527,9 @@ int DetectorTPC::prepareCosmicLeg(const o2::dataformats::TrackCosmicsExtended& c
     } else {
       mCorrMaps->Transform(cc.sector, cc.row, cc.cl.getPad(), cc.cl.getTime(), sel.x, sel.y, sel.z, tOffset);
     }
-    if (params.cosmTPCMaxZOverR > 0.f && std::abs(sel.z) > params.cosmTPCMaxZOverR * std::hypot(sel.x, sel.y)) {
-      selected.pop_back(); // outside of the acceptance of the tracks the correction map was made of
+    if ((params.cosmTPCMaxZOverR > 0.f && std::abs(sel.z) > params.cosmTPCMaxZOverR * std::hypot(sel.x, sel.y)) ||
+        (params.cosmTPCMaxAbsZ > 0.f && std::abs(sel.z) > params.cosmTPCMaxAbsZ)) {
+      selected.pop_back(); // outside of the |z| region selected for the cosmics (cosmTPCMaxZOverR, cosmTPCMaxAbsZ)
       continue;
     }
     applyClusterShift(mClusterShift, sel);
