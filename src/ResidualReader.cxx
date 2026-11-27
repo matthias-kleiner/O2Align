@@ -9,8 +9,10 @@
 // granted to it by virtue of its status as an Intergovernmental Organization
 // or submit itself to any jurisdiction.
 
+#include <algorithm>
 #include <cmath>
 #include <fstream>
+#include <sstream>
 #include "TFile.h"
 #include "TTree.h"
 #include "Framework/Logger.h"
@@ -180,6 +182,75 @@ bool ResidualReader::readTimeFrame(long entry, std::vector<ResidualTrack>& track
     }
   }
   return true;
+}
+
+bool ResidualSectorVeto::load(const std::string& fileName)
+{
+  std::ifstream input(fileName);
+  if (!input) {
+    LOGP(fatal, "residualVetoFile {}: cannot open", fileName);
+  }
+  mEntries.clear();
+  mMaxLengthMS = 0;
+  std::string line;
+  while (std::getline(input, line)) {
+    line = line.substr(0, line.find('#'));
+    std::istringstream fields(line);
+    Entry entry;
+    if (!(fields >> entry.range.sector >> entry.first >> entry.last)) {
+      continue;
+    }
+    if (entry.range.sector < 0 || entry.range.sector >= 36 || entry.last < entry.first) {
+      LOGP(fatal, "residualVetoFile {}: bad line '{}'", fileName, line);
+    }
+    float lo = 0.f, hi = 0.f;
+    if (fields >> lo >> hi) {
+      entry.range.wholeSector = false;
+      entry.range.phiLo = lo;
+      entry.range.phiHi = hi;
+    }
+    mMaxLengthMS = std::max(mMaxLengthMS, entry.last - entry.first);
+    mEntries.push_back(entry);
+  }
+  std::sort(mEntries.begin(), mEntries.end(), [](const Entry& a, const Entry& b) { return a.first < b.first; });
+  return !mEntries.empty();
+}
+
+void ResidualSectorVeto::collect(long tfTimeMS, std::vector<Range>& out) const
+{
+  out.clear();
+  // entries with first <= tfTimeMS, of which only those starting within mMaxLengthMS can still be active
+  auto it = std::upper_bound(mEntries.begin(), mEntries.end(), tfTimeMS, [](long t, const Entry& e) { return t < e.first; });
+  while (it != mEntries.begin()) {
+    --it;
+    if (it->first < tfTimeMS - mMaxLengthMS) {
+      break;
+    }
+    if (tfTimeMS <= it->last) {
+      out.push_back(it->range);
+    }
+  }
+}
+
+bool ResidualSectorVeto::isVetoed(const std::vector<Range>& ranges, const ResidualTrack& track)
+{
+  constexpr float RadToDeg = 180.f / static_cast<float>(M_PI);
+  auto wrap = [](float a) { return a - 360.f * std::floor((a + 180.f) / 360.f); }; // to [-180, 180)
+  for (const auto& cl : track.tpc) {
+    for (const auto& range : ranges) {
+      if (range.sector != cl.sector) {
+        continue;
+      }
+      if (range.wholeSector) {
+        return true;
+      }
+      const float phi = 10.f + 20.f * (cl.sector % 18) + std::atan2(cl.y, cl.x) * RadToDeg;
+      if (wrap(phi - range.phiLo) >= 0.f && wrap(phi - range.phiHi) <= 0.f) {
+        return true;
+      }
+    }
+  }
+  return false;
 }
 
 } // namespace o2::alignrs

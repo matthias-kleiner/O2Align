@@ -90,6 +90,10 @@ struct Params : public o2::conf::ConfigurableParamHelper<Params> {
   bool residualValidatedOnly = true; // only the tracks validated by TrackInterpolation::validateTrack (filterFlag 0)
   float residualMinPt = 0.f;         // [GeV] min pt of the ITS track (<= 0: no cut)
   bool residualRejectCECross = false; // drop the tracks crossing the central electrode: TPC clusters not flagged by validateTrack in A- and in C-side sectors
+  // drop the tracks with a TPC cluster in a vetoed (TF time, sector, phi range) = the ITS-reference veto of the map chain (ResidualSectorVeto):
+  // lines "<sector> <first ms> <last ms> [<phiLo> <phiHi>]", the format of staticMapCreatorCPM.C vetoSectorFile (short ITS outer-barrel stave
+  // dropouts, buildVeto.py) + whole-sector cells of long ITS outages; empty: off
+  std::string residualVetoFile = "";
   float residualITSSigma = 0.0005f;  // [cm] ITS cluster error (y and z) before extraClsErrY/ZITS: the files carry no cluster topology
   float residualVertexSigmaXY = 0.f; // [cm] transverse error of the primary vertex point (<= 0: no vertex point; the files carry no covariance)
   float residualVertexSigmaZ = 0.f;  // [cm] its z error (<= 0: residualVertexSigmaXY)

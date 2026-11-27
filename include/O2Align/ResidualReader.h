@@ -72,6 +72,37 @@ struct ResidualTrack {
   std::array<float, 4> multStack{}; ///< TPC occupancy per stack IROC, OROC1-3 (TrackDataCompact::getMultStack; 0 if not stored)
 };
 
+/// Time veto of residual tracks per TPC sector and phi range (AlignParams.residualVetoFile), the cluster test of the map chain's
+/// vetoSectorFile (staticMapCreatorCPM.C SectorVeto): text lines "<sector> <first ms> <last ms> [<phiLo> <phiHi>]" (# comments; sector
+/// 0..17 A, 18..35 C; phi in deg, global, may lie outside [-180, 180]; without a phi range the whole sector). A track of a TF whose time lies
+/// in [first, last] is vetoed if one of its TPC clusters is in that sector (inside the phi range): its ITS reference is suspect (short ITS
+/// outer-barrel stave dropouts, buildVeto.py; whole-window cells of a long ITS outage).
+class ResidualSectorVeto
+{
+ public:
+  struct Range {
+    int sector = 0;
+    bool wholeSector = true;
+    float phiLo = 0.f, phiHi = 0.f; ///< deg, global phi
+  };
+  /// read the file; fatal if it cannot be opened or a line is malformed; false if it holds no range
+  bool load(const std::string& fileName);
+  bool empty() const { return mEntries.empty(); }
+  size_t size() const { return mEntries.size(); }
+  /// the ranges active at tfTimeMS (out is cleared first)
+  void collect(long tfTimeMS, std::vector<Range>& out) const;
+  /// is one of the track's TPC clusters inside one of the ranges?
+  static bool isVetoed(const std::vector<Range>& ranges, const ResidualTrack& track);
+
+ private:
+  struct Entry {
+    long first = 0, last = 0;
+    Range range;
+  };
+  std::vector<Entry> mEntries; ///< sorted by first
+  long mMaxLengthMS = 0;
+};
+
 class ResidualReader
 {
  public:

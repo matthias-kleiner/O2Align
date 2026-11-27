@@ -509,6 +509,9 @@ class AlignmentSpec final : public Task
   bool mResidualExt{false};                    // read the collision tracks from the TPC unbinned residuals (AlignParams.residualFiles), no DPL data input
   uint64_t mResidualTFNoMap = 0;               // residual-ext TFs skipped: no window of the static TPC map list contains their time
   uint64_t mResidualCECross = 0;               // residual-ext tracks dropped as central-electrode crossers (AlignParams.residualRejectCECross)
+  ResidualSectorVeto mResidualVeto;            // residual-ext ITS-reference veto (AlignParams.residualVetoFile)
+  uint64_t mResidualVetoTFs = 0;               // residual-ext TFs with an active veto range
+  uint64_t mResidualVetoed = 0;                // residual-ext tracks dropped by the veto
   std::vector<int> mTrackSources;
   int mNThreads{1};
   std::string mConfMacro{};                    // optional user macro configuring the detectors
@@ -1507,6 +1510,11 @@ void AlignmentSpec::processResidualExt()
     initTPCClusterCorrections();
   }
   const bool withTables = mTPC->hasTrackTables(); // the per-cluster tables by the track: a reference fit, then the lookup(s)
+  if (!par.residualVetoFile.empty() && mResidualVeto.empty()) {
+    mResidualVeto.load(par.residualVetoFile);
+    LOGP(info, "residual-ext veto {}: {} (time, sector[, phi]) ranges", par.residualVetoFile, mResidualVeto.size());
+  }
+  std::vector<ResidualSectorVeto::Range> vetoRanges;
   ResidualReader reader;
   std::vector<ResidualTrack> tracks;
   std::vector<gbl::GblTrajectory> gblTraj;
@@ -1537,6 +1545,10 @@ void AlignmentSpec::processResidualExt()
       if (!selectDriftNorm() || !setTPCClusterCorrections()) {
         continue;
       }
+      mResidualVeto.collect(mTimeStamp, vetoRanges);
+      if (!vetoRanges.empty()) {
+        ++mResidualVetoTFs;
+      }
       resTracks.clear();
       for (size_t it = 0; it < tracks.size(); it += std::max(1, par.residualTrackStep)) {
         const auto& trk = tracks[it];
@@ -1546,6 +1558,10 @@ void AlignmentSpec::processResidualExt()
         }
         if (par.residualRejectCECross && crossesCentralElectrode(trk)) {
           ++mResidualCECross;
+          continue;
+        }
+        if (!vetoRanges.empty() && ResidualSectorVeto::isVetoed(vetoRanges, trk)) {
+          ++mResidualVetoed;
           continue;
         }
         auto& resTrack = resTracks.emplace_back();
@@ -1573,6 +1589,9 @@ void AlignmentSpec::processResidualExt()
   }
   if (par.residualRejectCECross) {
     LOGP(info, "residual-ext: {} tracks dropped as central-electrode crossers (TPC clusters on both sides)", mResidualCECross);
+  }
+  if (!mResidualVeto.empty()) {
+    LOGP(info, "residual-ext veto: {} tracks dropped in {} TFs with an active range (residualVetoFile)", mResidualVetoed, mResidualVetoTFs);
   }
   if (mTFNoScaler) {
     LOGP(info, "{} TFs without a TPC scaler object (derivative map on: skipped)", mTFNoScaler);

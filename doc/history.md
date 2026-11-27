@@ -890,3 +890,15 @@ Found in a code review of `ea32487`; each one checked on the laptop.
   part that conflicts with them sits near the readout (|z| ≳ 200 cm) and in the inner chambers at |z|/r ≳ 1.25. The new key cuts the
   readout end alone, so that the rest of the cosmics' clusters stay in the fit.
 
+
+## 2026-11-27: residual-ext ITS-reference veto (`residualVetoFile`)
+
+- `AlignParams.residualVetoFile` (default empty = off) drops residual-ext tracks with a TPC cluster in a vetoed (TF time, sector, phi
+  range). The step-4 fit takes the ITS as its reference, and the map chain's coarse maps already leave out the residuals whose ITS
+  reference is suspect: the 6–8 s outer-barrel stave dropouts of the ITS TimeDeadMap are vetoed by time × sector × phi (map chain
+  `vetoSectorFile`, buildVeto.py: stave arc ± 6°, both TPC sides; run 568041: 1462 sector intervals), and the (window, sector) cells
+  under long ITS outages ("ITS reference" tags) get the model instead of their own coarse map. Until now every collision track of those
+  cells entered the full-run Millepede fit. The file takes the map chain's format (`<sector> <first ms> <last ms> [<phiLo> <phiHi>]`),
+  so the dropout list is used as it is and the outage cells become whole-sector, whole-window lines; the cluster test is the coarse
+  maps' (`ResidualSectorVeto`, a port of staticMapCreatorCPM.C's `SectorVeto`), applied to the whole track since its reference is the
+  suspect part. Cosmics are not vetoed yet.
