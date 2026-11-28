@@ -1649,8 +1649,9 @@ bool AlignmentSpec::prepareResidualTrack(const ResidualTrack& trk, bool useVerte
 }
 
 // A residual track with the TPC tables by the track (TPCMapParams.clusterBiasTable / centreTable): the reference fit (the TPC clusters
-// measured near the sector edge and the centre line left out, no table), then trackTableLookups times the track prepared again with the
-// tables looked up at the previous fit's track (its state after the inward refit, propagated to the clusters). false: rejected.
+// measured near the sector edge and the centre line left out, no table; it selects the tracks), then trackTableLookups times the track
+// prepared again with the tables decided per cluster at the prediction of that pass's own outward fit (DetectorTPC::prepareResidualTrack).
+// false: rejected.
 bool AlignmentSpec::prepareResidualTrackWithTables(const ResidualTrack& trk, bool useVertex, Track& resTrack)
 {
   const auto gid = resTrack.gid;

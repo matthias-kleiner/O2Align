@@ -902,3 +902,18 @@ Found in a code review of `ea32487`; each one checked on the laptop.
   so the dropout list is used as it is and the outage cells become whole-sector, whole-window lines; the cluster test is the coarse
   maps' (`ResidualSectorVeto`, a port of staticMapCreatorCPM.C's `SectorVeto`), applied to the whole track since its reference is the
   suspect part. Cosmics are not vetoed yet.
+
+## 2026-11-28: residual-ext table lookup at the fit's own prediction
+
+- The residual-ext lookup pass (clusterBiasTable / centreTable by the track) decides each TPC cluster — dropped within
+  `clusterBiasRejectPads` of the pad-plane edge, else the edge table's bias at the track's distance d from the edge and the centre table —
+  at the prediction of its own outward fit: the state after the ITS and the TPC superclusters accepted before, propagated to the cluster
+  with the fit's material correction. Until now the decision used the reference fit's state at the innermost point propagated outward
+  WITHOUT updates and without material (`propagateCosmicRef`).
+- Why: on no-distortion MC (LHC26h3, 572106) that propagated state is off the final GBL track by 2–15 mm rms in the TPC, ∝ 1/pT (TPC
+  rms of the GBL seed residual dyPre, the same construction: 15 / 9 / 7 / 4 / 3 mm at pT 0.5 / 0.85 / 1.2 / 2 / 3.5 GeV), i.e. by 1–4
+  pads. Hence clusters with the final track < 1 pad from the edge (charge-loss bias −1.5…−2 mm) stayed in the fit (0.8 % of the IROC
+  clusters at clusterBiasRejectPads 1, 0.33 % at 2), and the edge table was read at the wrong d (the clusters 1.25–4 pads from the edge
+  over-corrected by +0.1…+0.25 mm); the step-4 Millepede fit turned both into a spurious dY at the sector edges (the DCA test of the
+  no-distortion MC map: DCA y 0.24 → 0.73 mm).
+

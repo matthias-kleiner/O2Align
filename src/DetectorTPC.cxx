@@ -328,7 +328,8 @@ bool DetectorTPC::prepareTrack(o2::globaltracking::RecoContainer* recoData, cons
 // seed prepared by the inner detectors, as prepareTrack. Rows outside [minTPCPadRow, maxTPCPadRow], the stack-edge rows
 // (discardEdgePadrows) and the clusters flagged by validateTrack are not used, nor those measured within max(discardEdgePadDepth,
 // residualTPCEdgePads) pads from the sector edge or tpcCentrePads from the centre line (pad-plane y) unless the lookup pass handles them
-// by the track (clusterBiasTable / centreTable).
+// by the track (clusterBiasTable / centreTable). The lookup pass decides each cluster at the prediction of this outward fit (its state
+// after the ITS and the TPC superclusters accepted before, propagated to the cluster with the fit's material correction).
 bool DetectorTPC::prepareResidualTrack(const ResidualTrack& trk, Track& resTrack)
 {
   const auto& params = Params::Instance();
@@ -350,11 +351,6 @@ bool DetectorTPC::prepareResidualTrack(const ResidualTrack& trk, Track& resTrack
   const float edgeCut = std::max(static_cast<float>(params.discardEdgePadDepth), params.residualTPCEdgePads);
   if (mDriftNorm.on && !(mResRefVDrift > 0.f)) {
     LOGP(fatal, "TPCMapParams.driftNorm needs the residual file's drift reference (none set)");
-  }
-  o2::track::TrackParCovD refAt; // the reference propagated outward from cluster to cluster (the clusters are ordered by row)
-  bool refOK = lookup;
-  if (lookup) {
-    refAt = *mResidualRef;
   }
   // a cut on the measured pad-plane y: the edge zone and the centre zone unless the lookup handles them
   auto measuredCut = [&](const ResidualTPCCluster& c, bool byTrack) {
@@ -393,17 +389,19 @@ bool DetectorTPC::prepareResidualTrack(const ResidualTrack& trk, Track& resTrack
       const float zNominal = sel.z;
       correctCluster(c.sector, c.row, c.x, sel.x, sel.y, sel.z);
       if (lookup) {
-        if (refOK) {
-          refOK = propagateCosmicRef(refAt, o2::math_utils::detail::sector2Angle<double>(c.sector % (o2::tpc::constants::MAXSECTOR / 2)), sel.x, refAt);
-        }
-        if (!refOK) { // no prediction: the measured cuts, no table
+        // the prediction = this fit's current state (outward KF, updated with the ITS and the TPC superclusters accepted so far: the ones
+        // decided before it, the clusters dropped by the tables never enter) propagated to the cluster with the fit's material correction
+        o2::track::TrackParCovD pred = trkParam;
+        const bool predOK = prop->propagateToAlphaX(pred, nullptr, o2::math_utils::detail::sector2Angle<double>(c.sector % (o2::tpc::constants::MAXSECTOR / 2)),
+                                                    sel.x, false, params.maxSnp, params.maxStep, 1, static_cast<o2::base::PropagatorD::MatCorrType>(params.corrType));
+        if (!predOK) { // no prediction: the measured cuts, no table
           ++mClusterBiasCount[2];
           if (measuredCut(c, false)) {
             continue;
           }
         } else {
           float dy = 0.f;
-          if (!residualTables(trk, c, sel.y, zNominal, refAt, dy)) {
+          if (!residualTables(trk, c, sel.y, zNominal, pred, dy)) {
             continue;
           }
           sel.y += dy;

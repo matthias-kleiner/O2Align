@@ -76,8 +76,9 @@ struct TPCMapParams : public o2::conf::ConfigurableParamHelper<TPCMapParams> {
   // corrected at the reference track (cosmics: the prediction of pass 2) instead of dropped; AlignParams.tpcCentrePads then cuts only in
   // the reference fit. Empty: off
   std::string centreTable = "";
-  // residual-ext with a table by the track (clusterBiasTable, centreTable): the number of lookups, each at the track of the previous fit
-  // (the first at the reference fit, which leaves out the clusters measured near the sector edge and the centre line) and followed by a refit
+  // residual-ext with a table by the track (clusterBiasTable, centreTable): the number of lookup passes after the reference fit (which
+  // leaves out the clusters measured near the sector edge and the centre line); each decides the tables per cluster at the prediction of
+  // its own outward fit, so further passes repeat the first
   int trackTableLookups = 1;
 
   O2ParamDef(TPCMapParams, "TPCMapParams");

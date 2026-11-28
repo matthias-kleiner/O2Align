@@ -102,9 +102,9 @@ class DetectorTPC final : public Detector
   }
   /// the spacer-cross table by the track (TPCMapParams.centreTable); nullptr: off. Not owned
   void setCentreTable(const TPCCentreTable* table) { mCentreTable = table; }
-  /// residual-ext with a table by the track: the reference track of the lookup (its state anywhere along the track, propagated to the
-  /// clusters without material); nullptr = the reference fit itself (the clusters measured near the sector edge, residualTPCEdgePads, and
-  /// near the centre line, tpcCentrePads, left out, no table). Not owned
+  /// residual-ext with a table by the track: non-null = the lookup pass (the tables decided per cluster at the prediction of the fit
+  /// itself, see prepareResidualTrack; the reference track's state is not used); nullptr = the reference fit (the clusters measured near
+  /// the sector edge, residualTPCEdgePads, and near the centre line, tpcCentrePads, left out, no table). Not owned
   void setResidualReference(const o2::track::TrackParCovD* ref) { mResidualRef = ref; }
 
   /// The drift calibration already applied to the correction maps: the fitted VDRIFT correction is
@@ -178,7 +178,7 @@ class DetectorTPC final : public Detector
   void correctCluster(int sector, int row, float rowX, float& x, float& y, float& z) const;
   /// the centre table's shift [cm, signed: subtract from y] for the track at padY [cm, pad plane] of the cluster of class cls
   double centreShift(int sector, int row, int cls, double trackPadY) const;
-  /// residual-ext lookup pass: dy [cm] = the centre table + the bias / edge table at the reference track trkAt (in the cluster's sector
+  /// residual-ext lookup pass: dy [cm] = the centre table + the bias / edge table at the predicted track trkAt (in the cluster's sector
   /// frame, at its x) for cluster c of track trk, corrected y yCorr, nominal z zNominal; false = dropped (the track is within
   /// clusterBiasRejectPads of the pad-plane edge)
   bool residualTables(const ResidualTrack& trk, const ResidualTPCCluster& c, float yCorr, float zNominal, const o2::track::TrackParCovD& trkAt, float& dy);
