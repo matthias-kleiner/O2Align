@@ -11,7 +11,6 @@
 
 #include <cmath>
 #include <chrono>
-#include <filesystem>
 #include <format>
 #include <set>
 #include <fstream>
@@ -31,12 +30,7 @@
 #include <GblMeasurement.h>
 #include <Mille/MilleFactory.h>
 #include <nlohmann/json.hpp>
-#include <boost/interprocess/sync/named_semaphore.hpp>
 #include <TFile.h>
-#include <TMethodCall.h>
-#include <TROOT.h>
-#include <TString.h>
-#include <TSystem.h>
 
 #include "Headers/DataHeader.h"
 #include "Framework/CCDBParamSpec.h"
@@ -413,8 +407,6 @@ class AlignmentSpec final : public Task
   void initOnFirstTF();
   void initVertexer();
   void updateTPCCalibration(ProcessingContext& pc);
-  void loadConfigMacro();
-  void executeConfigMacro();
 
   long mTimeStamp{0}; // current TF time stamp in ms
   o2::framework::TimingInfo mTimeInfo;
@@ -453,8 +445,6 @@ class AlignmentSpec final : public Task
   bool mCosmicsExt{false};                     // read TrackCosmicsExtended instead of the collision data
   std::vector<int> mTrackSources;
   int mNThreads{1};
-  std::string mConfMacro{};                    // optional user macro configuring the detectors
-  std::unique_ptr<TMethodCall> mUsrConfMethod; // its entry point, loaded by init
   const Params* mParams{nullptr};
   int mLane = 0;
   int mNLanes = 1;
@@ -493,69 +483,6 @@ void AlignmentSpec::init(InitContext& ic)
     if (mTracksSrcMask[src]) {
       mTrackSources.push_back(src);
     }
-  }
-  mConfMacro = ic.options().get<std::string>("config-macro");
-  if (!mConfMacro.empty() && mConfMacro != "none") {
-    loadConfigMacro();
-  }
-}
-
-// Compile and load the user configuration macro, whose entry point is the function named after the
-// macro file. It is executed later, once the hierarchy is built, see executeConfigMacro.
-void AlignmentSpec::loadConfigMacro()
-{
-  if (!std::filesystem::exists(mConfMacro)) {
-    LOGP(fatal, "Requested user macro {} does not exist", mConfMacro);
-  }
-  const std::string tmpMacro = mConfMacro + "+";
-  TString cmd = gSystem->GetMakeSharedLib();
-  cmd += " -O0 -g -ggdb";
-  { // protect the compilation by a semaphore, to avoid clashes between the pipelined devices
-    const auto semName = "align_macro_" + std::to_string(std::hash<std::string>{}(mConfMacro)).substr(0, 16);
-    std::unique_ptr<boost::interprocess::named_semaphore> sem;
-    try {
-      sem = std::make_unique<boost::interprocess::named_semaphore>(boost::interprocess::open_or_create_t{}, semName.c_str(), 1);
-    } catch (const std::exception& e) {
-      LOGP(error, "Exception {} during the compilation semaphore setup of {}", e.what(), tmpMacro);
-    }
-    if (sem) {
-      sem->wait(); // wait until we can enter (no one else there)
-    }
-    gSystem->SetMakeSharedLib(cmd.Data());
-    const auto res = gROOT->LoadMacro(tmpMacro.c_str());
-    if (sem) {
-      sem->post();
-      if (sem->try_wait()) { // nobody else is waiting: remove the semaphore resource
-        sem->post();
-        sem.reset();
-        boost::interprocess::named_semaphore::remove(semName.c_str());
-      }
-    }
-    if (res) {
-      LOGP(fatal, "Failed to load the user macro {}", tmpMacro);
-    }
-  }
-  const auto funcName = std::filesystem::path(mConfMacro).stem().native();
-  mUsrConfMethod = std::make_unique<TMethodCall>();
-  mUsrConfMethod->InitWithPrototype(funcName.c_str(), "std::vector<o2::alignrs::Detector*>*, int");
-  if (!mUsrConfMethod->IsValid()) {
-    LOGP(fatal, "Did not find {}(std::vector<o2::alignrs::Detector*>*, int) in the user macro {}", funcName, mConfMacro);
-  }
-}
-
-// Hand the created detectors to the user macro, if any. Called once the hierarchy is built and
-// configured, so that the macro has the last word on the setup.
-void AlignmentSpec::executeConfigMacro()
-{
-  if (!mUsrConfMethod) {
-    return;
-  }
-  int dummyPar = 0, ret = -1;
-  auto* detectors = &mDetectors;
-  const void* args[2] = {&detectors, &dummyPar};
-  mUsrConfMethod->Execute(nullptr, args, 2, &ret);
-  if (ret != 0) {
-    LOGP(fatal, "Execution of the user config macro {} failed with {}", mConfMacro, ret);
   }
 }
 
@@ -1333,7 +1260,6 @@ void AlignmentSpec::buildHierarchy()
     // top volume of any detector: no DOF is fixed or freed by the hierarchy construction itself
     Volume::applyDOFConfig(mHierarchy.get(), mParams->dofConfigJson);
   }
-  executeConfigMacro(); // the user macro overrides whatever the JSON configuration has set
 
   mHierarchy->finalise();
   for (auto* det : mDetectors) {
@@ -2723,7 +2649,6 @@ DataProcessorSpec getAlignmentSpec(GTrackID::mask_t srcTracks, GTrackID::mask_t 
 
   Options opts{
     {"nthreads", VariantType::Int, 1, {"number of threads"}},
-    {"config-macro", VariantType::String, "none", {"configuration macro with signature (std::vector<o2::alignrs::Detector*>*, int) to execute from init"}},
   };
 
   return DataProcessorSpec{
