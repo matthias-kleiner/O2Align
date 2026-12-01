@@ -15,6 +15,9 @@
 #include <format>
 #include <set>
 #include <fstream>
+#include <algorithm>
+#include <limits>
+#include <sstream>
 #include <optional>
 #include <random>
 #include <functional>
@@ -339,6 +342,7 @@ class AlignmentSpec final : public Task
   bool setCosmicTPCTransformation(const o2::dataformats::CosmicsTFInfo& tfInfo);
   bool selectStaticTPCMap();
   bool selectDriftNorm();
+  double driftNormObjectVD(long tMS) const;
   void initTPCClusterCorrections();
   bool setTPCClusterCorrections();
   void processResidualExt();
@@ -479,6 +483,12 @@ class AlignmentSpec final : public Task
   std::vector<std::pair<std::array<long, 2>, DetectorTPC::DriftNorm>> mDriftNormWindows; // TPCMapParams.driftNorm: [tmin, tmax) [ms] -> frame
   int mCosmicDriftNormLog = 0;                                        // printouts of the cosmics' drift frame
   uint64_t mDriftNormTFNone = 0;                                      // TFs skipped: driftNorm set, no window of its list contains their time
+  std::vector<double> mDriftNormG;                                    // TPCMapParams.driftNorm 7th column g per window (interpolation)
+  bool mDriftNormInterp = false;                                      // every window line has g: b follows g(t) inside the windows
+  std::vector<std::pair<double, double>> mDriftNormGNodes;            // (window centre [ms], g), ascending
+  std::vector<std::array<double, 3>> mDriftNormObjs;                  // "obj" lines: valid from, until [ms], getVDrift; sorted by from
+  uint64_t mDriftNormTFRecovered = 0;                                 // residual-ext TFs whose object vD differs from the file's stored one
+  uint64_t mDriftNormTFNoObject = 0;                                  // residual-ext TFs outside every object (stored vD kept)
   // map-chain corrections on top of the base map (TPCMapParams.derivativeMap, edgeShape*, centreTable; initTPCClusterCorrections)
   bool mTPCCorrInit = false;
   float mBaseMapIDC = 0.f;                                                          // IDC of the loaded base map (TPCFastTransform::getIDC)
@@ -1367,28 +1377,97 @@ bool AlignmentSpec::selectDriftNorm()
   }
   if (mDriftNormWindows.empty()) {
     std::ifstream in(file);
-    long tmin = 0, tmax = 0;
-    DetectorTPC::DriftNorm n;
-    while (in >> tmin >> tmax >> n.vD0 >> n.t00 >> n.b[0] >> n.b[1]) {
+    if (!in) {
+      LOGP(fatal, "Cannot open the drift-frame list {}", file);
+    }
+    std::string line;
+    int nG = 0;
+    while (std::getline(in, line)) {
+      if (line.empty() || line[0] == '#') {
+        continue;
+      }
+      std::istringstream l(line);
+      if (line.rfind("obj ", 0) == 0) {
+        std::string label;
+        std::array<double, 3> o{};
+        if (l >> label >> o[0] >> o[1] >> o[2] && o[2] > 0. && o[1] > o[0]) {
+          mDriftNormObjs.push_back(o);
+        }
+        continue;
+      }
+      long tmin = 0;
+      long tmax = 0;
+      DetectorTPC::DriftNorm n;
+      if (!(l >> tmin >> tmax >> n.vD0 >> n.t00 >> n.b[0] >> n.b[1])) {
+        continue;
+      }
       n.on = true;
+      double g = 0.;
+      if (l >> g) {
+        ++nG;
+      }
       mDriftNormWindows.push_back({{tmin, tmax}, n});
+      mDriftNormG.push_back(g);
     }
     if (mDriftNormWindows.empty()) {
-      LOGP(fatal, "No \"<tmin> <tmax> <vD0> <t00> <bA> <bC>\" line in the drift-frame list {}", file);
+      LOGP(fatal, "No \"<tmin> <tmax> <vD0> <t00> <bA> <bC> [g]\" line in the drift-frame list {}", file);
     }
-    LOGP(info, "TPC clusters on the drift frame of the base maps: {} windows in {} (first: vD0 {} cm/us, t00 {} us, bA {}, bC {})",
+    mDriftNormInterp = mDriftNormWindows.size() > 1 && nG == int(mDriftNormWindows.size());
+    if (nG > 0 && !mDriftNormInterp) {
+      LOGP(warning, "drift-frame list {}: g on {} of {} window lines: no in-window interpolation (needs g on every line)", file, nG, mDriftNormWindows.size());
+    }
+    if (mDriftNormInterp) {
+      for (size_t i = 0; i < mDriftNormWindows.size(); ++i) {
+        mDriftNormGNodes.push_back({0.5 * (mDriftNormWindows[i].first[0] + mDriftNormWindows[i].first[1]), mDriftNormG[i]});
+      }
+      std::sort(mDriftNormGNodes.begin(), mDriftNormGNodes.end());
+    }
+    std::sort(mDriftNormObjs.begin(), mDriftNormObjs.end(), [](const auto& x, const auto& y) { return x[0] < y[0]; });
+    LOGP(info, "TPC clusters on the drift frame of the base maps: {} windows in {} (first: vD0 {} cm/us, t00 {} us, bA {}, bC {}); in-window vD "
+               "interpolation {}; per-TF reference vD from {} VDriftTgl objects",
          mDriftNormWindows.size(), file, mDriftNormWindows[0].second.vD0, mDriftNormWindows[0].second.t00, mDriftNormWindows[0].second.b[0],
-         mDriftNormWindows[0].second.b[1]);
+         mDriftNormWindows[0].second.b[1], mDriftNormInterp ? "ON" : "off", mDriftNormObjs.size());
   }
-  for (const auto& [range, n] : mDriftNormWindows) {
+  for (size_t i = 0; i < mDriftNormWindows.size(); ++i) {
+    const auto& [range, n] = mDriftNormWindows[i];
     if (mTimeStamp >= range[0] && mTimeStamp < range[1]) {
-      mTPC->setDriftNorm(n);
+      auto nt = n;
+      if (mDriftNormInterp) { // g(t) linear between the window centres, flat outside; the window keeps its own b at its centre
+        const double t = double(mTimeStamp);
+        const auto& G = mDriftNormGNodes;
+        double g = G.front().second;
+        if (t >= G.back().first) {
+          g = G.back().second;
+        } else if (t > G.front().first) {
+          const size_t j = std::upper_bound(G.begin(), G.end(), std::make_pair(t, std::numeric_limits<double>::infinity())) - G.begin();
+          g = G[j - 1].second + (t - G[j - 1].first) / (G[j].first - G[j - 1].first) * (G[j].second - G[j - 1].second);
+        }
+        nt.b[0] += g - mDriftNormG[i];
+        nt.b[1] += g - mDriftNormG[i];
+      }
+      mTPC->setDriftNorm(nt);
       return true;
     }
   }
   mTPC->setDriftNorm({});
   ++mDriftNormTFNone;
   return false;
+}
+
+// TPCMapParams.driftNorm "obj" lines: the getVDrift of the VDriftTgl object valid at tMS (the last one starting at or before tMS whose
+// validity contains it), 0 = none
+double AlignmentSpec::driftNormObjectVD(long tMS) const
+{
+  double v = 0.;
+  for (const auto& o : mDriftNormObjs) {
+    if (o[0] > tMS) {
+      break;
+    }
+    if (tMS < o[1]) {
+      v = o[2];
+    }
+  }
+  return v;
 }
 
 // The map-chain corrections on top of the base map (TPCMapParams.derivativeMap, edgeShape* / edgeTable / edgeWindows, centreTable), loaded
@@ -1545,6 +1624,17 @@ void AlignmentSpec::processResidualExt()
       if (!selectDriftNorm() || !setTPCClusterCorrections()) {
         continue;
       }
+      if (mTPC->getDriftNorm().on && !mDriftNormObjs.empty()) { // the reference the TF was really made with (TPCMapParams.driftNorm obj lines)
+        const double objVD = driftNormObjectVD(mTimeStamp);
+        if (objVD > 0.) {
+          if (std::abs(objVD - reader.getRefVDrift()) > 1.e-6) {
+            ++mDriftNormTFRecovered;
+          }
+        } else {
+          ++mDriftNormTFNoObject;
+        }
+        mTPC->setResidualDriftReference(objVD > 0. ? objVD : reader.getRefVDrift(), reader.getRefT0());
+      }
       mResidualVeto.collect(mTimeStamp, vetoRanges);
       if (!vetoRanges.empty()) {
         ++mResidualVetoTFs;
@@ -1583,6 +1673,11 @@ void AlignmentSpec::processResidualExt()
   }
   if (mDriftNormTFNone) {
     LOGP(info, "{} TFs without a window of the drift-frame list TPCMapParams.driftNorm (skipped)", mDriftNormTFNone);
+  }
+  if (!mDriftNormObjs.empty()) {
+    LOGP(info, "residual-ext drift reference from the VDriftTgl objects: {} TFs on another object's vD than their file's stored one, {} TFs "
+               "without an object (stored vD kept)",
+         mDriftNormTFRecovered, mDriftNormTFNoObject);
   }
   if (mResidualTFNoMap) {
     LOGP(info, "residual-ext: {} TFs without a TPC map (time outside the windows of the map list)", mResidualTFNoMap);

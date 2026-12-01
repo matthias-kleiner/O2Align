@@ -48,7 +48,12 @@ struct TPCMapParams : public o2::conf::ConfigurableParamHelper<TPCMapParams> {
   // removed from the maps): a list "<tmin> <tmax> <vD0 [cm/us]> <t00 [us]> <bA> <bC>" per window [ms]. Every TPC cluster z is put on that
   // frame BEFORE the map, as the map chain does (fine pass FINE_DRIFT_NORM, gblfit io/DriftNorm.h): residual-ext = the ideal z from the
   // file's reference vD / t0 moved by s ((1 - vD0 / vD_ref) L + vD0 (t00 - t0_ref) - b_side L), L = 250 - |z|; cosmics = the ideal
-  // transformation with vD0, t00 instead of the TF's calibration, then - s b_side L. TFs outside all windows are skipped. Empty: off
+  // transformation with vD0, t00 instead of the TF's calibration, then - s b_side L. TFs outside all windows are skipped. Empty: off.
+  // Optional (12-01, as gblfit io/DriftNorm.h): a 7th column g on EVERY window line (the window's relative vD shape, e.g. VDriftTgl
+  // getVDrift / mean - 1): g(t) linear between the window centres (flat outside), b_side(t) = b_side + g(t) - g (the in-window vD change);
+  // lines "obj <valid from ms> <valid until ms> <getVDrift>" (the VDriftTgl objects the residuals were made with): residual-ext takes the
+  // reference vD of each TF from the object valid at its time instead of the file's stored TPCVDriftRef (the aggregator's value at slot
+  // finalization: late files of an object period store the NEXT object's vD); outside every object the stored value, t0 always stored
   std::string driftNorm = "";
   // per-cluster bias correction (cosmic-ext: the reco's table; residual-ext: the map chain's MC edge table with its data correction):
   // ClusterBiasCorrection table (O2 tpc-fine-map-gbl-edgetree format); per cluster the table's inward bias at the PREDICTED pad phase +

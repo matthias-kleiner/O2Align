@@ -917,3 +917,17 @@ Found in a code review of `ea32487`; each one checked on the laptop.
   over-corrected by +0.1…+0.25 mm); the step-4 Millepede fit turned both into a spurious dY at the sector edges (the DCA test of the
   no-distortion MC map: DCA y 0.24 → 0.73 mm).
 
+
+## 2026-12-01: drift frame with VDriftTgl objects and in-window vD (`TPCMapParams.driftNorm` obj lines, g column)
+
+- The driftNorm list now also accepts lines `obj <valid from ms> <valid until ms> <getVDrift>` (the VDriftTgl objects the residuals
+  were made with) and an optional 7th column g on the window lines. With objects, residual-ext takes each TF's reference vD from
+  the object valid at the TF time instead of the residual file's stored `TPCVDriftRef` (outside every object the stored value; t0 always
+  the stored one). With g on every window line, b_side(t) = b_side + g(t) − g_window, g(t) linear between the window centres, for
+  residual-ext and cosmics alike. Same rules as the map chain (staticMapCreatorCPM.C driftNorm, fineMapCreatorGBL.C FINE_DRIFT_NORM)
+  and the gblfit DCA test (io/DriftNorm.h).
+- Why: the stored `TPCVDriftRef` of an unbinned-residual file is the aggregator's value at slot finalization, so the late files of a
+  VDriftTgl object's period store the NEXT object's vD (568041, cpass5 and the Mille-2 residuals: 0.4–0.6 mm at full drift for those
+  files), and one b per 5-min window leaves the vD change inside the window (first ~1.5 h of 568041: up to ±0.3 mm at full drift). In
+  the gblfit DCA test the two fixes together took the in-window DCA z drift (last − first file, windows 001–017) from −0.56 ± 0.62 mm to
+  −0.01 ± 0.15 mm.

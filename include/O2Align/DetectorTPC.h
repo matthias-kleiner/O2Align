@@ -122,7 +122,7 @@ class DetectorTPC final : public Detector
   void setDriftNorm(const DriftNorm& n) { mDriftNorm = n; }
   const DriftNorm& getDriftNorm() const { return mDriftNorm; }
   /// residual-ext: the drift reference of the open residual file [cm/us], [us]
-  void setResidualDriftReference(float vD, float t0)
+  void setResidualDriftReference(double vD, double t0)
   {
     mResRefVDrift = vD;
     mResRefT0 = t0;
@@ -193,8 +193,8 @@ class DetectorTPC final : public Detector
   std::vector<Volume*> mSensors;     // sector volumes, indexed by sector
   const TPCMap* mClusterShift{nullptr}; // see setClusterShift, not owned
   DriftNorm mDriftNorm{};                // see setDriftNorm
-  float mResRefVDrift{0.f};             // see setResidualDriftReference
-  float mResRefT0{0.f};
+  double mResRefVDrift{0.};             // see setResidualDriftReference
+  double mResRefT0{0.};
   // per-cluster bias correction of the cosmics (TPCMapParams.clusterBias*), loaded at the first cosmic
   void initClusterBias();
   bool mClusterBiasInit{false};
