@@ -932,15 +932,23 @@ Found in a code review of `ea32487`; each one checked on the laptop.
   the gblfit DCA test the two fixes together took the in-window DCA z drift (last − first file, windows 001–017) from −0.56 ± 0.62 mm to
   −0.01 ± 0.15 mm.
 
-## 2026-12-02: q/p as the GBL curvature parameter (`gblCurvQP`), MC truth of residual-ext in the debug output
+## 2026-12-02: q/p as the GBL curvature parameter, MC truth of residual-ext in the debug output
 
 - GBL keeps its curvature parameter continuous across a scatterer; the kinks act on the two direction parameters only. The
   parametrisation inherited from the ITS3 alignment (`toGBLOrder`: q/pt, snp, tgl, Y, Z) therefore forbids the change of q/pt that
   every scattering in tgl implies at fixed |p| (q/pt = q sqrt(1 + tgl²) / p, d(q/pt)/dtgl = (q/pt) tgl / (1 + tgl²)). On MC
   (TPC−ITS comparison of propagated tracks) q/pt(propagated) − q/pt(true) follows this prediction from Δtgl with slope 1.01, with a
   spread of 0.023 c/GeV for a Δtgl spread of 0.017, largest at |tgl| ≳ 1 where the material is. The KF does not lose it (the
-  cov(tgl, q/pt) term of correctForMaterial). New switch `AlignParams.gblCurvQP` (default off, for the A/B test): the GBL curvature
+  cov(tgl, q/pt) term of correctForMaterial). First a switch `AlignParams.gblCurvQP` for the A/B test, see below: the GBL curvature
   parameter is q/p, the jacobians are transformed at both ends, D(to) J D(from)^-1; scatterers, measurements and global derivatives
   are unchanged (they act on the directions and offsets).
 - For the test the debug points carry the reference q/pt, tgl and the fitted corrections at every point (`q2ptRef`, `tglRef`,
   `dq2ptFit`, `dtglFit`), and residual-ext tracks the MC truth of the input file (`trkMC`: `mcITSOut`, `mcTPCIn`, `mcFlags`, …).
+- A/B on no-distortion MC (o2_macros `gsi/gblcurvqp/README.md`, 5 jobs × 2 files of LHC26h3_nodist_dev2/572106, no ITS pt cut, 161 k
+  tracks with truth at the last ITS and the first TPC point): the fit's q/pt jump between the two points minus the true one, regressed
+  on the predicted coupling, slope −0.97 with q/pt → −0.04 with q/p (≈ 0 at |tgl| ≥ 1.1; −0.2 below, where the fitted kink is small);
+  q/pt at the ITS end 10–21 % sharper at |tgl| ≥ 0.9, TPC end, χ²/ndf and the accepted tracks unchanged. Paired change of the mean
+  unbiased TPC residuals per map-like voxel ≤ 2 µm inside the node acceptance. Cosmics smoke (200 files of 568041, 19 k cosmics,
+  inversion step): χ²/ndf, kink pulls (junction included) and acceptance identical, residual means ≤ 0.1 µm. ⇒ q/p is now always the
+  curvature parameter with field; the switch `gblCurvQP` is removed.
+

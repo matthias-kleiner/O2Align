@@ -58,7 +58,7 @@ struct DbgPoint {
   float pullKinkZ = 0.f;
   float q2ptRef = 0.f;  // reference (linearisation) state at the point: q/pt, tgl
   float tglRef = 0.f;
-  float dq2ptFit = 0.f; // GBL fitted corrections of q/pt and tgl at the point (q/pt also with Params::gblCurvQP): fitted = ref + correction
+  float dq2ptFit = 0.f; // GBL fitted corrections of q/pt and tgl at the point (q/pt converted from GBL's q/p): fitted = ref + correction
   float dtglFit = 0.f;
   // lab-frame coordinates of the measured point (x, y) of the tracking frame rotated by alpha, Z is the same in both frames
   float getLabX() const { return x * std::cos(alpha) - y * std::sin(alpha); }

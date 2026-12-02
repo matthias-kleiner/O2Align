@@ -422,8 +422,9 @@ class AlignmentSpec final : public Task
   // fitDone (if not null) is set if the fit itself succeeded, fitOut is then filled also for the tracks rejected by the chi2 cut
   bool fitGBLTrajectory(gbl::GblTrajectory& traj, float kfChi2Ndf, std::vector<gbl::GblTrajectory>& gblTraj, FitInfo& fitOut, GBLStat& gblStat, bool* fitDone = nullptr);
 
-  // the GBL curvature parameter is q/p (Params::gblCurvQP, with field only), otherwise q/pt
-  bool useCurvQP() const { return mParams->gblCurvQP && !mFieldOFF; }
+  // the GBL curvature parameter is q/p with field (GBL keeps its curvature parameter continuous across a scatterer: with q/p a kink in tgl
+  // changes q/pt at fixed |p|, as the scattering does); w/o field there is no curvature parameter
+  bool useCurvQP() const { return !mFieldOFF; }
 
   // debug output of the randomly selected tracks (Params::debugTracksFraction)
   bool selectForDebug();
@@ -3250,7 +3251,7 @@ bool AlignmentSpec::selectForDebug()
 // rotated back with the transformation stored in the point.
 // GBL labels the points of the trajectory consecutively from 1, firstLabel is the label of points[0].
 // refCorr: the fitted correction of the local parameters at points[0], the reference point, in the GBL order
-// (q/pt, snp, tgl, Y, Z); zero if not available. With q/p as the GBL curvature parameter (useCurvQP) the q/pt corrections are
+// (q/pt, snp, tgl, Y, Z); zero if not available. With q/p as the GBL curvature parameter (useCurvQP, B != 0) the q/pt corrections are
 // converted from those of q/p and tgl at the reference state of the point.
 void AlignmentSpec::fillDbgFitResults(gbl::GblTrajectory& traj, unsigned int firstLabel, std::vector<gbl::GblPoint>& points, std::vector<DbgPoint>& dbgPoints, std::array<float, 5>& refCorr) const
 {

@@ -146,10 +146,6 @@ struct Params : public o2::conf::ConfigurableParamHelper<Params> {
 
   int verbose = 0;           // verbosity level
   bool useStableRef = false; // use input tracks as linearization point
-  // GBL curvature parameter q/p instead of q/pt (B != 0 only): the transport jacobians are transformed at both ends, D(to) J D(from)^-1
-  // with q/p = q/pt / sqrt(1 + tgl^2). GBL keeps its curvature parameter continuous across a scatterer, hence with q/p a kink in
-  // tgl changes q/pt at fixed |p| (as the scattering does); with q/pt it cannot. The debug output is converted back to q/pt.
-  bool gblCurvQP = false;
   bool CollGBLSeedITSOnly = true; // collisions: the GBL seed (inward KF refit) uses the ITS points only, starting from the ITS outward refit state at the outermost ITS point
   float meanPtB0 = 0.45f;   // impose this pT on tracks for B=0 (ignore if <=0)
   float meanPtB0Cosm = 4.f; // impose this pT on cosmic tracks for B=0 (ignore if <=0)
