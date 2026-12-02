@@ -27,6 +27,7 @@
 #include <string>
 #include <vector>
 #include "ReconstructionDataFormats/Track.h"
+#include "SpacePoints/TrackInterpolation.h"
 
 class TFile;
 class TTree;
@@ -70,6 +71,8 @@ struct ResidualTrack {
   bool hasVertex = false;
   ResidualPoint vertex;
   std::array<float, 4> multStack{}; ///< TPC occupancy per stack IROC, OROC1-3 (TrackDataCompact::getMultStack; 0 if not stored)
+  bool hasMC = false;               ///< the file carries the MC truth (trackData branch trkMC), see mc
+  o2::tpc::TrackDataMC mc;          ///< MC truth of the track (hasMC)
 };
 
 /// Time veto of residual tracks per TPC sector and phi range (AlignParams.residualVetoFile), the cluster test of the map chain's

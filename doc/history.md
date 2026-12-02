@@ -931,3 +931,16 @@ Found in a code review of `ea32487`; each one checked on the laptop.
   files), and one b per 5-min window leaves the vD change inside the window (first ~1.5 h of 568041: up to ±0.3 mm at full drift). In
   the gblfit DCA test the two fixes together took the in-window DCA z drift (last − first file, windows 001–017) from −0.56 ± 0.62 mm to
   −0.01 ± 0.15 mm.
+
+## 2026-12-02: q/p as the GBL curvature parameter (`gblCurvQP`), MC truth of residual-ext in the debug output
+
+- GBL keeps its curvature parameter continuous across a scatterer; the kinks act on the two direction parameters only. The
+  parametrisation inherited from the ITS3 alignment (`toGBLOrder`: q/pt, snp, tgl, Y, Z) therefore forbids the change of q/pt that
+  every scattering in tgl implies at fixed |p| (q/pt = q sqrt(1 + tgl²) / p, d(q/pt)/dtgl = (q/pt) tgl / (1 + tgl²)). On MC
+  (TPC−ITS comparison of propagated tracks) q/pt(propagated) − q/pt(true) follows this prediction from Δtgl with slope 1.01, with a
+  spread of 0.023 c/GeV for a Δtgl spread of 0.017, largest at |tgl| ≳ 1 where the material is. The KF does not lose it (the
+  cov(tgl, q/pt) term of correctForMaterial). New switch `AlignParams.gblCurvQP` (default off, for the A/B test): the GBL curvature
+  parameter is q/p, the jacobians are transformed at both ends, D(to) J D(from)^-1; scatterers, measurements and global derivatives
+  are unchanged (they act on the directions and offsets).
+- For the test the debug points carry the reference q/pt, tgl and the fitted corrections at every point (`q2ptRef`, `tglRef`,
+  `dq2ptFit`, `dtglFit`), and residual-ext tracks the MC truth of the input file (`trkMC`: `mcITSOut`, `mcTPCIn`, `mcFlags`, …).

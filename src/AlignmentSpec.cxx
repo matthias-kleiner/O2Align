@@ -252,6 +252,34 @@ gbl::Matrix5d toGBLOrder(const gbl::Matrix5d& jacALICE)
   return jacGBL;
 }
 
+/// d(q/p)/d(q/pt) and d(q/p)/d(tgl) at the state (q2pt, tgl), q/p = q/pt / sqrt(1 + tgl^2)
+std::pair<double, double> getQPDerivatives(double q2pt, double tgl)
+{
+  const double s = 1. + tgl * tgl, a = 1. / std::sqrt(s);
+  return {a, -q2pt * tgl * a / s};
+}
+
+/// GBL jacobian (GBL order) with q/p instead of q/pt as the curvature parameter: D(to) J D(from)^-1,
+/// D = d(q/p, snp, tgl, Y, Z) / d(q/pt, snp, tgl, Y, Z) evaluated at the reference states at both ends of the step
+gbl::Matrix5d toCurvQP(const gbl::Matrix5d& jacGBL, const TrackD& from, const TrackD& to)
+{
+  gbl::Matrix5d dTo = gbl::Matrix5d::Identity(), dFromInv = gbl::Matrix5d::Identity();
+  const auto [aTo, bTo] = getQPDerivatives(to.getQ2Pt(), to.getTgl());
+  dTo(0, 0) = aTo;
+  dTo(0, 2) = bTo;
+  const auto [aFrom, bFrom] = getQPDerivatives(from.getQ2Pt(), from.getTgl());
+  dFromInv(0, 0) = 1. / aFrom;
+  dFromInv(0, 2) = -bFrom / aFrom;
+  return dTo * jacGBL * dFromInv;
+}
+
+/// the fitted correction of q/pt from that of the GBL curvature parameter q/p and of tgl, at the reference state (q2pt, tgl)
+double toQ2PtCorrection(double dqp, double dtgl, double q2pt, double tgl)
+{
+  const auto [a, b] = getQPDerivatives(q2pt, tgl);
+  return (dqp - b * dtgl) / a;
+}
+
 /// a residual track crossing the central electrode: TPC clusters not flagged by validateTrack in an A-side (0-17) and a C-side (18-35) sector
 bool crossesCentralElectrode(const ResidualTrack& trk)
 {
@@ -393,6 +421,9 @@ class AlignmentSpec final : public Task
   // fit the constructed trajectory and store it to gblTraj if the Mille data is requested
   // fitDone (if not null) is set if the fit itself succeeded, fitOut is then filled also for the tracks rejected by the chi2 cut
   bool fitGBLTrajectory(gbl::GblTrajectory& traj, float kfChi2Ndf, std::vector<gbl::GblTrajectory>& gblTraj, FitInfo& fitOut, GBLStat& gblStat, bool* fitDone = nullptr);
+
+  // the GBL curvature parameter is q/p (Params::gblCurvQP, with field only), otherwise q/pt
+  bool useCurvQP() const { return mParams->gblCurvQP && !mFieldOFF; }
 
   // debug output of the randomly selected tracks (Params::debugTracksFraction)
   bool selectForDebug();
@@ -1707,6 +1738,14 @@ bool AlignmentSpec::prepareResidualTrack(const ResidualTrack& trk, bool useVerte
   const auto& par = *mParams;
   resTrack.track = trk.itsOuter;
   resTrack.track.setPID(o2::track::PID::Pion, true);
+  if (trk.hasMC) {
+    resTrack.hasMC = true;
+    resTrack.mcFlags = trk.mc.flags;
+    resTrack.mcPdg = trk.mc.pdg;
+    resTrack.mcDistTPCRef = trk.mc.distTPCRef;
+    resTrack.mcITSOut = trk.mc.parITSOut;
+    resTrack.mcTPCIn = trk.mc.parTPCIn;
+  }
   resetTrackCovariance(resTrack.track);
   resTrack.kfFit.chi2 = 0.f;
   const bool withVertex = useVertex && trk.hasVertex;
@@ -2665,6 +2704,7 @@ bool AlignmentSpec::fillGBLPoints(Track& resTrack, int ipStart, bool skipFirstMe
                  frame.cluster.getY(), frame.cluster.getZ());
           }
         };
+        const TrackD trkFrom = wTrk; // the jacobian is wrt the parameters before the eventual inversion
         if (!getTransportJacobian(wTrk, xTo, alphaTo, jacALICE, err, invertFirst, eLossSign)) {
           ++gblStat.failedProp;
           logFail("jacobian");
@@ -2696,6 +2736,9 @@ bool AlignmentSpec::fillGBLPoints(Track& resTrack, int ipStart, bool skipFirstMe
         }
         msErrOut = its::math_utils::MSangle(wTrk.getPID().getMass(), wTrk.getP(), x2x0);
         jacGBL = toGBLOrder(jacALICE);
+        if (useCurvQP()) {
+          jacGBL = toCurvQP(jacGBL, trkFrom, wTrk);
+        }
         return true;
       };
       // a step spanning a wide radial gap with significant crossed material (e.g. the ITS-TPC
@@ -2748,6 +2791,8 @@ bool AlignmentSpec::fillGBLPoints(Track& resTrack, int ipStart, bool skipFirstMe
           dp.x = wTrk.getX();
           dp.alpha = wTrk.getAlpha();
           dp.snp = wTrk.getSnp();
+          dp.q2ptRef = wTrk.getQ2Pt();
+          dp.tglRef = wTrk.getTgl();
           dp.flags = msErr1 > mParams->minMS ? DbgPoint::HasKink : 0;
         }
         points.push_back(midPoint);
@@ -2771,6 +2816,8 @@ bool AlignmentSpec::fillGBLPoints(Track& resTrack, int ipStart, bool skipFirstMe
             dp.x = wTrk.getX();
             dp.alpha = wTrk.getAlpha();
             dp.snp = wTrk.getSnp();
+            dp.q2ptRef = wTrk.getQ2Pt();
+            dp.tglRef = wTrk.getTgl();
             dp.flags = msErr1 > mParams->minMS ? DbgPoint::HasKink : 0;
           }
           points.push_back(midPoint);
@@ -2881,6 +2928,8 @@ bool AlignmentSpec::fillGBLPoints(Track& resTrack, int ipStart, bool skipFirstMe
       dp.x = frame.x;
       dp.alpha = frame.alpha;
       dp.snp = wTrk.getSnp();
+      dp.q2ptRef = wTrk.getQ2Pt();
+      dp.tglRef = wTrk.getTgl();
       dp.flags = (addMeas ? DbgPoint::HasMeas : 0) | (hasScatterer ? DbgPoint::HasKink : 0) | (frame.isVertex() ? DbgPoint::IsVertex : 0) | (frame.isITSOverlap() ? DbgPoint::ITSOverlap : 0) | (frame.isTPCRoad() ? DbgPoint::TPCRoad : 0) | (samePoint ? DbgPoint::SamePoint : 0);
       if (addMeas) {
         dp.y = cluster.getY();
@@ -3201,7 +3250,8 @@ bool AlignmentSpec::selectForDebug()
 // rotated back with the transformation stored in the point.
 // GBL labels the points of the trajectory consecutively from 1, firstLabel is the label of points[0].
 // refCorr: the fitted correction of the local parameters at points[0], the reference point, in the GBL order
-// (q/pt, snp, tgl, Y, Z); zero if not available.
+// (q/pt, snp, tgl, Y, Z); zero if not available. With q/p as the GBL curvature parameter (useCurvQP) the q/pt corrections are
+// converted from those of q/p and tgl at the reference state of the point.
 void AlignmentSpec::fillDbgFitResults(gbl::GblTrajectory& traj, unsigned int firstLabel, std::vector<gbl::GblPoint>& points, std::vector<DbgPoint>& dbgPoints, std::array<float, 5>& refCorr) const
 {
   const auto nGBLPoints = std::count_if(dbgPoints.begin(), dbgPoints.end(), [](const DbgPoint& dp) { return !dp.isSamePoint(); });
@@ -3216,6 +3266,9 @@ void AlignmentSpec::fillDbgFitResults(gbl::GblTrajectory& traj, unsigned int fir
     for (int i = 0; i < 5; ++i) {
       refCorr[i] = static_cast<float>(par[i]);
     }
+    if (useCurvQP() && !dbgPoints.empty()) {
+      refCorr[0] = static_cast<float>(toQ2PtCorrection(par[0], par[2], dbgPoints[0].q2ptRef, dbgPoints[0].tglRef));
+    }
   }
   size_t iGBL = 0; // a debug point with SamePoint is a further measurement on the GBL point of the previous one
   for (size_t i = 0; i < dbgPoints.size(); ++i) {
@@ -3224,6 +3277,10 @@ void AlignmentSpec::fillDbgFitResults(gbl::GblTrajectory& traj, unsigned int fir
       ++iGBL;
     }
     const unsigned int label = firstLabel + iGBL;
+    if (!traj.getResults(label, par, cov) && par.size() >= 5) {
+      dp.dq2ptFit = useCurvQP() ? toQ2PtCorrection(par[0], par[2], dp.q2ptRef, dp.tglRef) : par[0];
+      dp.dtglFit = par[2];
+    }
     if (dp.hasMeas() && !traj.getResults(label, par, cov)) {
       dp.dyFit = dp.dyPre - par[3];
       dp.dzFit = dp.dzPre - par[4];
@@ -3293,6 +3350,13 @@ void AlignmentSpec::writeDbgTrack(const Track& resTrack, bool composed, bool acc
   toFloat(resTrack.inputPar, dt.inputPar);
   toFloat(resTrack.kfInnerPar, dt.kfInnerPar);
   std::copy(refCorr.begin(), refCorr.end(), dt.gblRefCorr);
+  if (resTrack.hasMC) {
+    dt.mcFlags = resTrack.mcFlags | 0x80;
+    dt.mcPdg = resTrack.mcPdg;
+    dt.mcDistTPCRef = resTrack.mcDistTPCRef;
+    dt.mcITSOut = resTrack.mcITSOut;
+    dt.mcTPCIn = resTrack.mcTPCIn;
+  }
   dt.points = std::move(dbgPoints);
   dt.cosm = mDbgCosmic;
   (*mDBGOut) << "gbltrack"

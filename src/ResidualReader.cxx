@@ -40,6 +40,7 @@ struct ResidualReader::Branches {
   std::vector<o2::tpc::TrackDataCompact>* info = nullptr;
   o2::ctp::LumiInfo* lumi = nullptr;
   std::vector<o2::tpc::TrackData>* trk = nullptr;
+  std::vector<o2::tpc::TrackDataMC>* trkMC = nullptr; ///< MC only (optional branch)
 };
 
 ResidualReader::ResidualReader() = default;
@@ -88,6 +89,10 @@ bool ResidualReader::open(const std::string& file)
     mFile.reset();
     return false;
   }
+  if (br->trackData->GetBranch("trkMC") && br->trackData->SetBranchAddress("trkMC", &br->trkMC) < 0) {
+    LOGP(error, "ResidualReader: cannot read the branch trkMC of {}", file);
+    br->trkMC = nullptr;
+  }
   mEntries = br->residuals->GetEntries();
   mBranches = std::move(br);
   mRefVDrift = 0.f, mRefT0 = 0.f;
@@ -117,6 +122,7 @@ bool ResidualReader::readTimeFrame(long entry, std::vector<ResidualTrack>& track
   if (infos.size() != trackData.size()) {
     return false;
   }
+  const bool hasMC = br.trkMC && br.trkMC->size() == trackData.size();
   const unsigned int orbit = br.lumi->orbit - 1; // as the map creation: the residuals' timeMS is built from the TF counter
   tracks.resize(infos.size());
   for (size_t i = 0; i < infos.size(); ++i) {
@@ -128,6 +134,10 @@ bool ResidualReader::readTimeFrame(long entry, std::vector<ResidualTrack>& track
     track.filterFlag = info.filterFlag;
     track.nClustersITS = data.nClsITS;
     track.nClustersTPC = data.nClsTPC;
+    if (hasMC) {
+      track.hasMC = true;
+      track.mc = (*br.trkMC)[i];
+    }
     for (int stack = 0; stack < 4; ++stack) {
       track.multStack[stack] = info.getMultStackPacked(stack) > 0 ? info.getMultStack(stack) : 0.f;
     }

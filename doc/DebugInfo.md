@@ -53,9 +53,10 @@ GBL fit. It is the seed of the GBL linearization; the GBL correction is not appl
 | `tfCounter`, `firstTForbit`, `runNumber` | timing info of the TF |
 | `inputPar` | (`TrackPar`) the input track of the reconstruction before any refit, e.g. `t.inputPar.getPt()`; for cosmics the downward seed |
 | `kfInnerPar` | (`TrackPar`) the state after the inward KF refit, before the eventual vertex update; w/o vertex it equals the reference state. With `AlignParams.CollGBLSeedITSOnly` (collisions) this refit uses the ITS points only, starting from the outward refit state at the outermost ITS point, and `kfFit` counts only these points |
-| `gblRefCorr[5]` | the GBL correction to the reference state at the reference point, in the GBL order (q/pt, snp, tgl, Y, Z): the fitted q/pt is `t.getQ2Pt() + t.gblRefCorr[0]`; zero at B=0 (no curvature parameter) or if not available |
+| `gblRefCorr[5]` | the GBL correction to the reference state at the reference point, in the GBL order (q/pt, snp, tgl, Y, Z): the fitted q/pt is `t.getQ2Pt() + t.gblRefCorr[0]` (converted from q/p with `AlignParams.gblCurvQP`); zero at B=0 (no curvature parameter) or if not available |
 | `points` | `std::vector<DbgPoint>`, the points of the GBL trajectory in the order GBL sees them (from the innermost outward) |
 | `cosm` | `DbgCosmic`, cosmic-ext input only (`cosm.valid`): what the selection of the cosmics can cut on. TOF pair (`hasTOFTime`, `scoreTOFPair`, `scoreTOFReversed`), `chi2MatchPolished`, the matcher's `chi2Match`, `chi2Refit`, `flags` (near-beam), times, the reference track (`p`, `pt`, `tgl`, `phi`, `d0`, `z0`), TPC occupancy, and per leg (0 = bottom, 1 = top) the attached TPC clusters (`nTPC`, `nTPCA` on the A side, `nTPCRow63/97/127`) and the ITS / TRD / TOF hits of the input; `nPntTop` = points of the top leg in the fit |
+| `mcFlags`, `mcPdg`, `mcDistTPCRef`, `mcITSOut`, `mcTPCIn` | residual-ext MC only (the input file has the `trackData` branch `trkMC`, `o2::tpc::TrackDataMC`): `mcFlags` = `TrackDataMC::flags` \| 0x80, 0 without truth (0x1 `mcITSOut` filled, 0x2 `mcTPCIn` filled, 0x4 fake ITS-TPC match, 0x10 primary); `mcITSOut` (`TrackPar`) = truth at x, alpha of the ITS track of the residuals (its outer end), `mcTPCIn` = truth at the first TPC track reference (sector frame); `mcDistTPCRef` = distance of `mcTPCIn` propagated to the innermost TPC cluster from that cluster (cm; large: wrong leg, looper, fake) |
 
 ## `DbgTrack::points`: `DbgPoint`
 
@@ -88,6 +89,8 @@ One `DbgPoint` per **GBL point**, which is not the same as one per cluster:
 | `sigYUnb`, `sigZUnb` | errors of `dyUnb`, `dzUnb` (cluster and track contributions); 0 if they could not be computed |
 | `kinkY`, `kinkZ` | fitted kink of the scatterer at the point, along the tracking-frame `snp` and `tgl` |
 | `pullKinkY`, `pullKinkZ` | kink divided by its fitted error |
+| `q2ptRef`, `tglRef` | q/pt and tgl of the reference (linearisation) state at the point |
+| `dq2ptFit`, `dtglFit` | GBL fitted corrections of q/pt and tgl at the point: the fitted q/pt is `q2ptRef + dq2ptFit` (converted from q/p with `AlignParams.gblCurvQP`); filled for every point, zero if not available |
 
 The methods `getLabX()`, `getLabY()`, `getLabR()` give the lab-frame coordinates `x cosα - y sinα`, `x sinα + y cosα` and `sqrt(x²+y²)`
 of the measured point; the lab `Z` is `z`. `hasMeas()` and `hasKink()` test the flags.

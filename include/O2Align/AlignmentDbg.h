@@ -56,6 +56,10 @@ struct DbgPoint {
   float kinkZ = 0.f;
   float pullKinkY = 0.f; // kink / its fitted error
   float pullKinkZ = 0.f;
+  float q2ptRef = 0.f;  // reference (linearisation) state at the point: q/pt, tgl
+  float tglRef = 0.f;
+  float dq2ptFit = 0.f; // GBL fitted corrections of q/pt and tgl at the point (q/pt also with Params::gblCurvQP): fitted = ref + correction
+  float dtglFit = 0.f;
   // lab-frame coordinates of the measured point (x, y) of the tracking frame rotated by alpha, Z is the same in both frames
   float getLabX() const { return x * std::cos(alpha) - y * std::sin(alpha); }
   float getLabY() const { return x * std::sin(alpha) + y * std::cos(alpha); }
@@ -63,7 +67,7 @@ struct DbgPoint {
   bool hasMeas() const { return flags & HasMeas; }
   bool hasKink() const { return flags & HasKink; }
   bool isSamePoint() const { return flags & SamePoint; }
-  ClassDefNV(DbgPoint, 2)
+  ClassDefNV(DbgPoint, 3)
 };
 
 /// Debug record of the cosmic the track was made of (cosmic-ext input): the quantities of the input the selection can cut on.
@@ -118,7 +122,15 @@ struct DbgTrack : public o2::track::TrackPar {
   float gblRefCorr[5] = {};       // GBL correction to the reference state at the reference point, (q/pt, snp, tgl, Y, Z)
   std::vector<DbgPoint> points;
   DbgCosmic cosm;        // cosmic-ext input only (cosm.valid)
-  ClassDefNV(DbgTrack, 2)
+  // residual-ext MC (the input file carries the trackData branch trkMC, o2::tpc::TrackDataMC): mcFlags = TrackDataMC::flags | 0x80
+  // (0: no truth); mcITSOut = truth at the ITS track of the residuals (x, alpha of its outer end), mcTPCIn = at the first TPC track
+  // reference (sector frame); mcDistTPCRef = TrackDataMC::distTPCRef (large: wrong leg, looper, fake)
+  uint8_t mcFlags = 0;
+  int mcPdg = 0;
+  float mcDistTPCRef = -1.f;
+  o2::track::TrackPar mcITSOut;
+  o2::track::TrackPar mcTPCIn;
+  ClassDefNV(DbgTrack, 3)
 };
 
 } // namespace o2::alignrs

@@ -81,6 +81,12 @@ struct Track {
   o2::track::TrackParCovD itsOutPar;  //! state of the outward KF refit at the outermost ITS point (seed of the ITS-only inward refit)
   int itsOutFrame{-1};                //! slot of `info` of the outermost ITS point, <0 if the ITS did not contribute
   int kfLastFrame{-1};                //! outermost slot of `info` used by the inward KF refit, <0: all
+  bool hasMC{false};                  // residual-ext MC: the truth below is filled (ResidualTrack::mc)
+  uint8_t mcFlags{0};                 // TrackDataMC::flags
+  int mcPdg{0};
+  float mcDistTPCRef{-1.f};
+  o2::track::TrackPar mcITSOut;       // TrackDataMC::parITSOut, truth at the x, alpha of the ITS track of the residuals
+  o2::track::TrackPar mcTPCIn;        // TrackDataMC::parTPCIn, truth at the first TPC track reference
   int invertAt{-1};                   // cosmics: slot of `info` from which the track runs in the inverted (opposite direction) parametrisation, see AlignmentSpec::prepareCosmicTrack; <0: none
 
   /// KF refit over the frames in the inclusive [frameStart, frameStop] slot range of `info`,
