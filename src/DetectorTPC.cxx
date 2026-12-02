@@ -460,6 +460,17 @@ int DetectorTPC::prepareCosmicLeg(const o2::dataformats::TrackCosmicsExtended& c
   // row in its sector frame: the table's inward bias at the predicted pad phase and distance d_pred from the nearest pad-plane edge,
   // moved outward on the prediction's side; false = rejected (d_pred below the cut)
   const auto& mapParams = TPCMapParams::Instance();
+  // occupancy of the table's occupancy term: the cosmic's own (TPCMapParams.clusterBiasMultCosm) or the fixed clusterBiasMult
+  std::array<float, NStacks> clusterBiasMult = mClusterBiasMult;
+  if (mClusterBias && !mapParams.clusterBiasMultCosm.empty()) {
+    const float occupancy = mapParams.clusterBiasMultCosm == "aft" ? cosm.tpcOccAft : cosm.tpcOccBef;
+    if (occupancy >= 0.f) {
+      clusterBiasMult.fill(occupancy * mapParams.clusterBiasMultCosmScale);
+      ++mClusterBiasMultCosmCount[0];
+    } else {
+      ++mClusterBiasMultCosmCount[1];
+    }
+  }
   auto correctClusterBias = [&](const o2::tpc::ClusterNative& cl, SelectedCluster& sel) {
     namespace cb = o2::tpc::cluster_bias;
     constexpr int NSectorsPerSide = o2::tpc::constants::MAXSECTOR / 2;
@@ -496,7 +507,7 @@ int DetectorTPC::prepareCosmicLeg(const o2::dataformats::TrackCosmicsExtended& c
     const double snp = std::clamp(trk.getSnp(), -0.999, 0.999);
     const double absSlope = std::abs(snp / std::sqrt((1. - snp) * (1. + snp)));
     const double bias = mClusterBias->inwardBias(mClusterBias->byRegion ? cb::regionOfRow(sel.row) : stack, cls, cb::driftLength(sel.z), absSlope,
-                                                 std::max(0., dPred), mClusterBiasMult[stack]);
+                                                 std::max(0., dPred), clusterBiasMult[stack]);
     sel.y += static_cast<float>((yPred >= 0. ? 1. : -1.) * bias * mapParams.clusterBiasScale);
     ++mClusterBiasCount[0];
     return true;
@@ -643,7 +654,17 @@ void DetectorTPC::initClusterBias()
       }
       mClusterBiasMult[s] = std::stof(item);
     }
-  } else if (table->hasOccupancy()) {
+  }
+  if (!mapParams.clusterBiasMultCosm.empty()) {
+    if (mapParams.clusterBiasMultCosm != "aft" && mapParams.clusterBiasMultCosm != "bef") {
+      LOGP(fatal, "TPCMapParams.clusterBiasMultCosm {}: aft, bef or empty", mapParams.clusterBiasMultCosm);
+    }
+    if (!(mapParams.clusterBiasMultCosmScale > 0.f)) {
+      LOGP(fatal, "TPCMapParams.clusterBiasMultCosm {} needs clusterBiasMultCosmScale > 0 (is {})", mapParams.clusterBiasMultCosm, mapParams.clusterBiasMultCosmScale);
+    }
+    LOGP(info, "cosmic-ext: occupancy per cosmic = tpcOcc{} x {} for all stacks (fallback: clusterBiasMult {})", mapParams.clusterBiasMultCosm == "aft" ? "Aft" : "Bef",
+         mapParams.clusterBiasMultCosmScale, mapParams.clusterBiasMult.empty() ? "none" : mapParams.clusterBiasMult);
+  } else if (mapParams.clusterBiasMult.empty() && table->hasOccupancy()) {
     LOGP(info, "Cluster bias table {} has an occupancy term: cosmics leave it out (no TPCMapParams.clusterBiasMult), residual-ext takes the track's multStack",
          mapParams.clusterBiasTable);
   }
@@ -724,8 +745,8 @@ std::string DetectorTPC::getCentreTableStats() const
 
 std::string DetectorTPC::getClusterBiasStats() const
 {
-  return std::format("corrected {}, rejected (d_pred below the cut) {}, kept without a prediction {}", mClusterBiasCount[0], mClusterBiasCount[1],
-                     mClusterBiasCount[2]);
+  return std::format("corrected {}, rejected (d_pred below the cut) {}, kept without a prediction {}; cosmics with their own occupancy {}, without {}",
+                     mClusterBiasCount[0], mClusterBiasCount[1], mClusterBiasCount[2], mClusterBiasMultCosmCount[0], mClusterBiasMultCosmCount[1]);
 }
 
 } // namespace o2::alignrs

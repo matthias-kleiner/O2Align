@@ -952,3 +952,16 @@ Found in a code review of `ea32487`; each one checked on the laptop.
   inversion step): χ²/ndf, kink pulls (junction included) and acceptance identical, residual means ≤ 0.1 µm. ⇒ q/p is now always the
   curvature parameter with field; the switch `gblCurvQP` is removed.
 
+
+## 2026-12-02: cosmic-ext occupancy per cosmic (`TPCMapParams.clusterBiasMultCosm`)
+
+- The edge-cluster bias table's occupancy term is in the residuals' `multStack` (mean clusters per TPC occupancy-map bin over the time
+  bins of the track's clusters, per stack). For cosmics it took the fixed `clusterBiasMult` (the run's typical value), on the belief that
+  cosmics carry no occupancy. They do: `TrackCosmicsExtended` v2 (`CosmicsClusterCollectorSpec`) stores `tpcOccBef` / `tpcOccAft` =
+  the clusters in the occupancy-map bins of one orbit before / after the cosmic's time (568041 apass2_validation_v5: 1058 of 1077
+  cosmics of the first file have tpcOccAft ≥ 0).
+- `clusterBiasMultCosm` = `aft` | `bef` takes that per cosmic, × `clusterBiasMultCosmScale` into multStack units (the same value for
+  the 4 stacks); a cosmic without it keeps `clusterBiasMult`. The scale (per-orbit sum → per-bin mean, the map's bin width is not
+  stored with the cosmics) is set from data: the run's collision multStack vs the cosmics' value at the same times.
+- Seen on the first file: mean tpcOccAft 10.5 M vs tpcOccBef 1.34 M vs the TF's clusters per orbit (`tpcOcc`) 1.23 M: "before" matches
+  the TF average, "after" is 8× larger — to understand before choosing the field.
