@@ -963,5 +963,8 @@ Found in a code review of `ea32487`; each one checked on the laptop.
 - `clusterBiasMultCosm` = `aft` | `bef` takes that per cosmic, × `clusterBiasMultCosmScale` into multStack units (the same value for
   the 4 stacks); a cosmic without it keeps `clusterBiasMult`. The scale (per-orbit sum → per-bin mean, the map's bin width is not
   stored with the cosmics) is set from data: the run's collision multStack vs the cosmics' value at the same times.
-- Seen on the first file: mean tpcOccAft 10.5 M vs tpcOccBef 1.34 M vs the TF's clusters per orbit (`tpcOcc`) 1.23 M: "before" matches
-  the TF average, "after" is 8× larger — to understand before choosing the field.
+- 568041, all 1692 cosmics files per 5-min window (o2_macros `gsi/o2align_tpcmap/readout/cosmOccPerWindow.C`): tpcOccBef follows the
+  TF occupancy and the luminosity (1.33 M in w001 → 1.06 M in w044, tpcOcc 1.25 → 0.99 M); tpcOccAft scatters between 20 and 30 M
+  with no trend ⇒ "after" looks broken in the collector; use `bef`. The scale differs per stack: collision multStack of w011 (fileInventory
+  of staticMapCreatorCPM.C) 86.8 / 86.9 / 79.0 / 69.2 k vs tpcOccBef 1.356 M ⇒ `clusterBiasMultCosmScale` takes 1 or 4 values
+  (0.0640, 0.0641, 0.0583, 0.0511 there).

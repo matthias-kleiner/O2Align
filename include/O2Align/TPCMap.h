@@ -68,11 +68,11 @@ struct TPCMapParams : public o2::conf::ConfigurableParamHelper<TPCMapParams> {
   std::string clusterBiasMult = "";
   // cosmic-ext (12-02): the occupancy PER COSMIC from its TrackCosmicsExtended record instead of the fixed clusterBiasMult: "aft" =
   // tpcOccAft (TPC clusters in the occupancy-map bins of one orbit after the cosmic's time, i.e. while its clusters drift), "bef" =
-  // tpcOccBef (the orbit before); x clusterBiasMultCosmScale = the occupancy in multStack units (mean clusters per map bin), the same for
-  // the 4 stacks. A cosmic without the value (< 0: map missing or the orbit not inside the TF) keeps clusterBiasMult (no occupancy term
-  // if that is empty). Empty: off
+  // tpcOccBef (the orbit before); x clusterBiasMultCosmScale = the occupancy in multStack units per stack: "s" (all stacks) or
+  // "s0,s1,s2,s3" (IROC, OROC1-3; multStack differs per stack, e.g. 568041 OROC3 20 % below IROC). A cosmic without the value (< 0:
+  // map missing or the orbit not inside the TF) keeps clusterBiasMult (no occupancy term if that is empty). Empty: off
   std::string clusterBiasMultCosm = "";
-  float clusterBiasMultCosmScale = 0.f;
+  std::string clusterBiasMultCosmScale = "";
   // the IDC derivative of the base maps (the map chain's derivative map, IDC 1): a TPCFastTransform file whose correction is added to the
   // base map's at the cluster's nominal position x (IDC of the TF - IDC of the TF's base map) / IDC of the derivative, as the production's
   // lumi scaling (IDC from TPC/Calib/Scaler, TPCClusterCorrections.h TPCScalerIDC); TFs without a scaler object are skipped. Empty: off

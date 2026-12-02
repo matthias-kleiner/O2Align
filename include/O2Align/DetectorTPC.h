@@ -203,6 +203,7 @@ class DetectorTPC final : public Detector
   std::array<float, NStacks> mClusterBiasMult{-1.f, -1.f, -1.f, -1.f};               // multStack per stack for the occupancy term (< 0: off)
   std::array<uint64_t, 3> mClusterBiasCount{};                                         // corrected, rejected (d_pred below the cut), no prediction
   std::array<uint64_t, 2> mClusterBiasMultCosmCount{};                                 // cosmics with their own occupancy, without (fixed / off)
+  std::array<float, NStacks> mClusterBiasMultCosmScale{};                             // TPCMapParams.clusterBiasMultCosmScale per stack
   // map-chain corrections on top of the base map, see the setters (not owned)
   const o2::gpu::TPCFastTransformPOD* mDerivative{nullptr};
   float mDerivativeScale{0.f};

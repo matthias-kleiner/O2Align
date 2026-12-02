@@ -465,7 +465,9 @@ int DetectorTPC::prepareCosmicLeg(const o2::dataformats::TrackCosmicsExtended& c
   if (mClusterBias && !mapParams.clusterBiasMultCosm.empty()) {
     const float occupancy = mapParams.clusterBiasMultCosm == "aft" ? cosm.tpcOccAft : cosm.tpcOccBef;
     if (occupancy >= 0.f) {
-      clusterBiasMult.fill(occupancy * mapParams.clusterBiasMultCosmScale);
+      for (int stack = 0; stack < NStacks; ++stack) {
+        clusterBiasMult[stack] = occupancy * mClusterBiasMultCosmScale[stack];
+      }
       ++mClusterBiasMultCosmCount[0];
     } else {
       ++mClusterBiasMultCosmCount[1];
@@ -659,11 +661,24 @@ void DetectorTPC::initClusterBias()
     if (mapParams.clusterBiasMultCosm != "aft" && mapParams.clusterBiasMultCosm != "bef") {
       LOGP(fatal, "TPCMapParams.clusterBiasMultCosm {}: aft, bef or empty", mapParams.clusterBiasMultCosm);
     }
-    if (!(mapParams.clusterBiasMultCosmScale > 0.f)) {
-      LOGP(fatal, "TPCMapParams.clusterBiasMultCosm {} needs clusterBiasMultCosmScale > 0 (is {})", mapParams.clusterBiasMultCosm, mapParams.clusterBiasMultCosmScale);
+    std::vector<float> scales;
+    std::stringstream ss(mapParams.clusterBiasMultCosmScale);
+    std::string item;
+    while (std::getline(ss, item, ',')) {
+      scales.push_back(std::stof(item));
     }
-    LOGP(info, "cosmic-ext: occupancy per cosmic = tpcOcc{} x {} for all stacks (fallback: clusterBiasMult {})", mapParams.clusterBiasMultCosm == "aft" ? "Aft" : "Bef",
-         mapParams.clusterBiasMultCosmScale, mapParams.clusterBiasMult.empty() ? "none" : mapParams.clusterBiasMult);
+    if (scales.size() != 1 && scales.size() != NStacks) {
+      LOGP(fatal, "TPCMapParams.clusterBiasMultCosmScale needs 1 or {} values (IROC, OROC1-3): '{}'", NStacks, mapParams.clusterBiasMultCosmScale);
+    }
+    for (int s = 0; s < NStacks; ++s) {
+      mClusterBiasMultCosmScale[s] = scales[scales.size() == 1 ? 0 : s];
+      if (!(mClusterBiasMultCosmScale[s] > 0.f)) {
+        LOGP(fatal, "TPCMapParams.clusterBiasMultCosmScale: stack {} scale {} not > 0", s, mClusterBiasMultCosmScale[s]);
+      }
+    }
+    LOGP(info, "cosmic-ext: occupancy per cosmic = tpcOcc{} x {} {} {} {} (IROC, OROC1-3; fallback: clusterBiasMult {})",
+         mapParams.clusterBiasMultCosm == "aft" ? "Aft" : "Bef", mClusterBiasMultCosmScale[0], mClusterBiasMultCosmScale[1], mClusterBiasMultCosmScale[2],
+         mClusterBiasMultCosmScale[3], mapParams.clusterBiasMult.empty() ? "none" : mapParams.clusterBiasMult);
   } else if (mapParams.clusterBiasMult.empty() && table->hasOccupancy()) {
     LOGP(info, "Cluster bias table {} has an occupancy term: cosmics leave it out (no TPCMapParams.clusterBiasMult), residual-ext takes the track's multStack",
          mapParams.clusterBiasTable);
