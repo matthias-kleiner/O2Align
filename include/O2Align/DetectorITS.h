@@ -57,6 +57,7 @@ class DetectorITS : public Detector
   /// all the hits of the leg of the current cosmic found in the road by prepareCosmicLeg, not only the best one of each layer
   const std::vector<FrameInfoExt>& getCosmicCandidates(int leg) const { return mCosmCandidates[leg]; }
   int getMinCosmicMeasurements() const final;
+  bool prepareV0Prong(const o2::dataformats::V0Prong& prong, float timeMUS, Track& resTrack) final;
 
   void setTopologyDictionaries(const o2::itsmft::TopologyDictionary* itsDict, const o2::its3::TopologyDictionary* its3Dict)
   {

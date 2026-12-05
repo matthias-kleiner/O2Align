@@ -76,8 +76,11 @@
 #include "TPCCalibration/VDriftHelper.h"
 #include "TPCBase/ParameterElectronics.h"
 #include "TPCFastTransformPOD.h"
+#include "DataFormatsParameters/GRPECSObject.h"
+#include "O2Align/V0Input.h"
 #include "TPCReconstruction/TPCFastTransformHelperO2.h"
 #include "GPUO2ExternalUser.h"
+#include "GPUO2InterfaceUtils.h"
 #include "GPUParam.h"
 #include "O2Align/TrackFit.h"
 #include "O2Align/AlignmentSpec.h"
@@ -320,8 +323,8 @@ class AlignmentSpec final : public Task
   AlignmentSpec(AlignmentSpec&&) = delete;
   AlignmentSpec& operator=(const AlignmentSpec&) = delete;
   AlignmentSpec& operator=(AlignmentSpec&&) = delete;
-  AlignmentSpec(std::shared_ptr<DataRequest> dr, std::shared_ptr<o2::base::GRPGeomRequest> gr, GTrackID::mask_t src, DetID::mask_t dmask, std::vector<DetID::mask_t> detCombinations, bool cosmicsExt, bool residualExt, bool useMC, bool withITS3, o2::alignrs::OutputEnum out)
-    : mDataRequest(dr), mGGCCDBRequest(gr), mTracksSrcMask(src), mDetCombinations(std::move(detCombinations)), mObligatoryDets(dmask), mCosmicsExt(cosmicsExt), mResidualExt(residualExt), mUseMC(useMC), mIsITS3(withITS3), mOutOpt(out)
+  AlignmentSpec(std::shared_ptr<DataRequest> dr, std::shared_ptr<o2::base::GRPGeomRequest> gr, GTrackID::mask_t src, DetID::mask_t dmask, std::vector<DetID::mask_t> detCombinations, bool cosmicsExt, bool residualExt, bool useMC, bool withITS3, o2::alignrs::OutputEnum out, std::string v0Files)
+    : mDataRequest(dr), mGGCCDBRequest(gr), mTracksSrcMask(src), mDetCombinations(std::move(detCombinations)), mObligatoryDets(dmask), mCosmicsExt(cosmicsExt), mResidualExt(residualExt), mV0Ext(!v0Files.empty()), mV0Files(std::move(v0Files)), mUseMC(useMC), mIsITS3(withITS3), mOutOpt(out)
   {
     for (const auto& combination : mDetCombinations) { // the detectors present in every accepted combination
       mObligatoryDets &= combination;
@@ -352,6 +355,8 @@ class AlignmentSpec final : public Task
   void finaliseCCDB(ConcreteDataMatcher& matcher, void* obj) final;
   void process();
   void processCosmicExt(); // cosmic TrackCosmicsExtended input
+  void processV0Ext();     // v0-ext input: the prongs of the V0s with their raw clusters (--v0-full-infile)
+  bool prepareV0Leg(const o2::dataformats::V0WithClusters& v0, int ip, Track& resTrack, int* why = nullptr);
 
  private:
   void updateTimeDependentParams(ProcessingContext& pc);
@@ -367,7 +372,7 @@ class AlignmentSpec final : public Task
   bool cleanCosmicTPC(Track& resTrack, const TrackD& refDown, const o2::dataformats::TrackCosmicsExtended& cosm, std::string& why);
   int mLastFailedPropPoint{-1}; // fillGBLPoints: slot of Track::info the failed step was going to
   uint64_t mCosmicCounter{0}; // cosmics which reached the TPC cleaning: id in the "tpccl" debug tree
-  bool setCosmicTPCTransformation(const o2::dataformats::CosmicsTFInfo& tfInfo);
+  bool setCosmicTPCTransformation(float vDrift, float t0); // the TF's drift velocity [cm/time bin], t0 [time bins] of the input
   bool selectStaticTPCMap();
   bool selectDriftNorm();
   double driftNormObjectVD(long tMS) const;
@@ -549,6 +554,14 @@ class AlignmentSpec final : public Task
   DetID::mask_t mObligatoryDets;               // detectors entering all mDetCombinations: a track is lost if any of them fails (all detectors if no combinations)
   bool mCosmicsExt{false};                     // read TrackCosmicsExtended instead of the collision data
   bool mResidualExt{false};                    // read the collision tracks from the TPC unbinned residuals (AlignParams.residualFiles), no DPL data input
+  bool mV0Ext{false};                          // read the V0s with the raw clusters of their prongs (--v0-full-infile), no DPL data input
+  std::string mV0Files{};                      // v0-ext input files: comma-separated or a .txt list
+  std::unique_ptr<o2::gpu::GPUParam> mV0ErrorParam; // v0-ext: the reconstruction's TPC cluster error parametrisation (full GPUParam + the TF's occupancy map)
+  std::array<uint64_t, 6> mV0Count{};          // v0-ext: V0s read, V0s of the accepted types, legs tried, legs prepared, legs w/o accepted detector combination or failed fit, TFs w/o TPC map
+  int mV0OccupancyWarn = 0;
+  uint64_t mV0OuterDrops = 0;                  // v0-ext: inward refits repeated w/o the outermost TPC points beyond the failure
+  static constexpr int V0MaxOuterDropRetries = 3; // ... at most so many times per prong,
+  static constexpr int V0MaxOuterDropPoints = 10; // ... only if the failure is among the outermost so many points
   uint64_t mResidualTFNoMap = 0;               // residual-ext TFs skipped: no window of the static TPC map list contains their time
   uint64_t mResidualCECross = 0;               // residual-ext tracks dropped as central-electrode crossers (AlignParams.residualRejectCECross)
   ResidualSectorVeto mResidualVeto;            // residual-ext ITS-reference veto (AlignParams.residualVetoFile)
@@ -584,6 +597,7 @@ void AlignmentSpec::init(InitContext& ic)
   mParams = &Params::Instance(); // also needed by endOfStream of a lane which gets no TF at all
   const auto& par = *mParams;
   const bool wantDebugOut = par.debugTracksFraction > 0.f || (mOutOpt[o2::alignrs::OutputOpt::MisRes] && !par.misAlgJson.empty());
+  // v0-ext closure tree: own file (processV0Ext)
   if (!mOutOpt[o2::alignrs::OutputOpt::MilleRes] && wantDebugOut) {
     const auto dbgOutName = mNLanes > 1 ? fmt::format("debug_alg_{}.root", mLane) : std::string("debug_alg.root");
     mDBGOut = std::make_unique<o2::utils::TreeStreamRedirector>(dbgOutName.c_str(), "recreate");
@@ -670,6 +684,11 @@ void AlignmentSpec::run(ProcessingContext& pc)
       processResidualExt();
       return;
     }
+    if (mV0Ext) { // no DPL data input: the V0 files are read here, all in this single call
+      updateTimeDependentParams(pc);
+      processV0Ext();
+      return;
+    }
     o2::globaltracking::RecoContainer recoData;
     mRecoData = &recoData;
     mRecoData->collectData(pc, *mDataRequest); // call this before updateTimeDependentParams() as some calib CCDB objects are fetched there
@@ -692,7 +711,7 @@ void AlignmentSpec::processCosmicExt()
   LOGP(info, "Received {} cosmic tracks", cosmTracks.size());
   std::vector<gbl::GblTrajectory> gblTraj;
   Track resTrack;
-  if (mTPC && !setCosmicTPCTransformation(mRecoData->getCosmicExtTFInfo())) {
+  if (mTPC && !setCosmicTPCTransformation(mRecoData->getCosmicExtTFInfo().vDrift, mRecoData->getCosmicExtTFInfo().t0)) {
     LOGP(info, "Cosmics: no TPC correction map for the TF time {} ms, its {} cosmics skipped ({} TFs so far)", mTimeStamp, cosmTracks.size(), mCosmicTFNoMap);
     return;
   }
@@ -1576,7 +1595,7 @@ bool AlignmentSpec::setTPCClusterCorrections()
 
 // The cosmics' TPC transformation: the static map of the TF (selectStaticTPCMap) with the TF's drift calibration of the input, or with the
 // common reference of the maps' drift frame (TPCMapParams.driftNorm: vD0, t00; DetectorTPC adds the window's vD slope per side)
-bool AlignmentSpec::setCosmicTPCTransformation(const o2::dataformats::CosmicsTFInfo& tfInfo)
+bool AlignmentSpec::setCosmicTPCTransformation(float vDrift, float t0)
 {
   if (!selectStaticTPCMap()) {
     ++mCosmicTFNoMap;
@@ -1593,12 +1612,338 @@ bool AlignmentSpec::setCosmicTPCTransformation(const o2::dataformats::CosmicsTFI
     if (mCosmicDriftNormLog < 3) {
       ++mCosmicDriftNormLog;
       LOGP(info, "Cosmics on the maps' drift frame: input vD {} cm/us, drift time offset {} us -> vD0 {} cm/us, t00 {} us (+ window slope bA {}, bC {})",
-           tfInfo.vDrift / el.ZbinWidth, tfInfo.t0 * el.ZbinWidth - el.getAverageShapingTime(), n.vD0, n.t00, n.b[0], n.b[1]);
+           vDrift / el.ZbinWidth, t0 * el.ZbinWidth - el.getAverageShapingTime(), n.vD0, n.t00, n.b[0], n.b[1]);
     }
   } else {
-    mCosmicTPCMap->setVDrift(tfInfo.vDrift);
-    mCosmicTPCMap->setT0(tfInfo.t0);
+    mCosmicTPCMap->setVDrift(vDrift);
+    mCosmicTPCMap->setT0(t0);
   }
+  return true;
+}
+
+// Covariance reset of the reconstruction's TPC refit (GPUTrackingRefit, resetCov): the default diagonal, the q/pt error from 100 % (high pt)
+// down to ~1 x |q/pt| at low pt. O2Align's resetTrackCovariance (10 x |q/pt|) loses ~12 % of the soft K0s pions in the inward refit
+// (the outermost TPC points cannot hold q/pt, the track leaves the maxSnp range).
+static void resetCovarianceAsTPCRefit(TrackD& trk)
+{
+  trk.resetCovariance();
+  const double bz = o2::base::PropagatorD::Instance()->getNominalBz();
+  const double qptB5Scale = std::abs(bz) > 0.1 ? std::abs(bz) / 5.006680 : 1.;
+  const double q2pt2 = trk.getQ2Pt() * trk.getQ2Pt(), q2pt2Wgh = q2pt2 * qptB5Scale * qptB5Scale;
+  trk.setCov((100. + q2pt2Wgh) / (1. + q2pt2Wgh) * q2pt2, 14);
+}
+
+// v0-ext: the V0s of the files of --v0-full-infile (o2-sv-study-workflow --full-output, or a filtered copy, V0Input.h), every TF; per TF
+// its time from the stored TF ID, the static TPC map of that time with the TF's drift velocity and t0 (as the cosmics: TPCMapParams.
+// cosmicCorrMap, driftNorm, derivativeMap ...) and the reconstruction's TPC cluster error parametrisation with the TF's occupancy map; per
+// V0 of the accepted types (v0Types, v0BestForLegsOnly, v0SkipFar) each prong as a collision track from its raw clusters
+// (prepareV0Leg), one single-track GBL trajectory each. With v0ClosureTree the tree "v0leg" of v0closure.root compares every refitted
+// prong with the stored reconstruction track (see doc/V0s.md).
+void AlignmentSpec::processV0Ext()
+{
+  const auto& par = *mParams;
+  const auto files = V0Reader::inputFiles(mV0Files);
+  const auto& grpGeom = o2::base::GRPGeomHelper::instance();
+  const double orbitResetMS = grpGeom.getOrbitResetTimeMUS() * 1e-3;
+  const int nHBFPerTF = grpGeom.getGRPECS() ? grpGeom.getGRPECS()->getNHBFPerTF() : 0;
+  if (mTPC && !mV0ErrorParam) {
+    mV0ErrorParam = o2::gpu::GPUO2InterfaceUtils::getFullParam(static_cast<float>(o2::base::PropagatorD::Instance()->getNominalBz()), nHBFPerTF);
+    mTPC->setV0ErrorParam(mV0ErrorParam.get());
+    LOGP(info, "v0-ext: TPC cluster errors of the reconstruction's refit ({} HBFs per TF, occupancy map time bins {}, clusterError2AdditionalY {} Z {})", nHBFPerTF,
+         mV0ErrorParam->rec.tpc.occupancyMapTimeBins, mV0ErrorParam->rec.tpc.clusterError2AdditionalY, mV0ErrorParam->rec.tpc.clusterError2AdditionalZ);
+  }
+  // closure tree: per prong the stored reconstruction track (at its x, alpha) and the KF refit propagated there; both at the V0's decay
+  // vertex (the prong of the stored V0 and the refit propagated to its x, alpha) as momenta, for the V0 mass
+  std::unique_ptr<TFile> closureFile;
+  TTree* closure = nullptr;
+  struct ClosureRecord {
+    int tf = 0, iv = 0, ip = 0, srcIndex = 0, src = 0, flags = 0, status = 0, why = 0, nITS = 0, nTPC = 0, nTOF = 0, ndf = 0, nClITS = 0, nClTPC = 0, failFrame = -1, failDet = -1, pid = -1;
+    float chi2 = 0.f, refMass = 0.f, refMassErr = 0.f, massK0 = 0.f, r = 0.f, timeMUS = 0.f, x = 0.f, alpha = 0.f;
+    float par[5]{}, dpar[5]{}, sig[5]{}, sigR[5]{}, pVtx[3]{}, pVtxR[3]{};
+    int statusT = 0;
+    float dparT[5]{}, sigT[5]{};
+  } rec;
+  if (par.v0ClosureTree && !closure) {
+    closureFile.reset(TFile::Open(mNLanes > 1 ? fmt::format("v0closure_{}.root", mLane).c_str() : "v0closure.root", "recreate"));
+    closure = new TTree("v0leg", "v0-ext: per prong the KF refit vs the stored reconstruction track");
+    closure->Branch("tf", &rec.tf);
+    closure->Branch("iv", &rec.iv);
+    closure->Branch("ip", &rec.ip);
+    closure->Branch("srcIndex", &rec.srcIndex);
+    closure->Branch("src", &rec.src);         // GlobalTrackID source of the prong
+    closure->Branch("flags", &rec.flags);     // V0Prong::Flags
+    closure->Branch("status", &rec.status);   // 0 refit failed, 1 refit not propagated to the stored x, 2 compared (3: also at the vertex)
+    closure->Branch("why", &rec.why);         // prepareV0Leg: detectors prepared (bits = DetID) + 256 * rejection reason
+    closure->Branch("failFrame", &rec.failFrame); // refit failed: the point at which it stopped (index from the innermost), its detector index
+    closure->Branch("failDet", &rec.failDet);
+    closure->Branch("pid", &rec.pid);         // PID of the stored track (its mass in the material corrections of the reconstruction)
+    closure->Branch("nClITS", &rec.nClITS);   // stored clusters
+    closure->Branch("nClTPC", &rec.nClTPC);
+    closure->Branch("nITS", &rec.nITS);       // points of the refit
+    closure->Branch("nTPC", &rec.nTPC);       // (TPC: pad rows)
+    closure->Branch("nTOF", &rec.nTOF);
+    closure->Branch("chi2", &rec.chi2);       // KF chi2 of the refit
+    closure->Branch("ndf", &rec.ndf);
+    closure->Branch("refMass", &rec.refMass); // reference mass of the V0 (selection input), < 0: none
+    closure->Branch("refMassErr", &rec.refMassErr);
+    closure->Branch("massK0", &rec.massK0);   // stored mass of the V0 as pi+ pi-
+    closure->Branch("r", &rec.r);             // decay radius
+    closure->Branch("timeMUS", &rec.timeMUS); // time used for the TPC transformation
+    closure->Branch("x", &rec.x);             // x, alpha of the stored track
+    closure->Branch("alpha", &rec.alpha);
+    closure->Branch("par", rec.par, "par[5]/F");       // stored parameters y z snp tgl q/pt
+    closure->Branch("dpar", rec.dpar, "dpar[5]/F");    // refit - stored
+    closure->Branch("sig", rec.sig, "sig[5]/F");       // errors of the stored track
+    closure->Branch("sigR", rec.sigR, "sigR[5]/F");    // errors of the refit
+    closure->Branch("pVtx", rec.pVtx, "pVtx[3]/F");    // momentum (lab) of the stored V0's prong at the decay vertex
+    closure->Branch("pVtxR", rec.pVtxR, "pVtxR[3]/F"); // of the refit propagated there
+    // the TPC part alone: the stored TPC track (the TPC tracker's fit, inner parameters, z at its time0) vs a TPC-only refit of the
+    // stored TPC clusters at that time (seed: the stored TPC track)
+    closure->Branch("statusT", &rec.statusT); // 0 failed, 2 compared
+    closure->Branch("dparT", rec.dparT, "dparT[5]/F");
+    closure->Branch("sigT", rec.sigT, "sigT[5]/F");
+  }
+  auto* prop = o2::base::PropagatorD::Instance();
+  const auto corrType = static_cast<o2::base::PropagatorD::MatCorrType>(par.corrType);
+  V0Reader reader;
+  std::vector<gbl::GblTrajectory> gblTraj;
+  Track resTrack;
+  for (const auto& file : files) {
+    if (!reader.open(file)) {
+      continue;
+    }
+    long nDone = 0;
+    for (long entry = 0; entry < reader.getEntries(); ++entry) {
+      if (par.v0MaxTF >= 0 && nDone >= par.v0MaxTF) {
+        break;
+      }
+      if (!reader.readTimeFrame(entry)) {
+        continue;
+      }
+      ++nDone;
+      ++mProcessingStats.nTF;
+      const auto& tfID = reader.getTFID();
+      mTimeInfo.firstTForbit = tfID.firstTForbit;
+      mTimeInfo.tfCounter = tfID.tfCounter;
+      mTimeStamp = static_cast<long>(orbitResetMS + tfID.firstTForbit * o2::constants::lhc::LHCOrbitMUS * 1e-3);
+      const auto& v0s = reader.getV0s();
+      mV0Count[0] += v0s.size();
+      if (v0s.empty()) {
+        continue;
+      }
+      if (mTPC) {
+        if (!setCosmicTPCTransformation(reader.getTFInfo().vDrift, reader.getTFInfo().t0)) {
+          ++mV0Count[5];
+          continue;
+        }
+        const auto& occ = reader.getOccupancyMap();
+        mV0ErrorParam->occupancyMap = nullptr;
+        mV0ErrorParam->occupancyMapSize = 0;
+        mV0ErrorParam->occupancyTotal = 0;
+        // the stored map as GPUO2InterfaceUtils::paramUseExternalOccupancyMap sets it (total, then per bin from the 3rd word), with the
+        // stored number of bins: the reconstruction's O2 may cover more time bins per TF than this one (568041: 910 vs 892 bins of 16)
+        const auto& rtpc = mV0ErrorParam->rec.tpc;
+        if (occ.size() > 2 && rtpc.occupancyMapTimeBins && occ[1] == static_cast<unsigned int>(rtpc.occupancyMapTimeBins * 0x10000 + rtpc.occupancyMapTimeBinsAverage)) {
+          mV0ErrorParam->occupancyTotal = occ[0];
+          mV0ErrorParam->occupancyMap = occ.data() + 2;
+          mV0ErrorParam->occupancyMapSize = static_cast<uint32_t>(occ.size() - 2);
+        } else if (!occ.empty() && mV0OccupancyWarn++ < 5) {
+          LOGP(warn, "v0-ext: TF {} occupancy map not used: {} words, header {} vs time bins {} / average {} of GPU_rec_tpc", entry, occ.size(), occ.size() > 1 ? occ[1] : 0u,
+               rtpc.occupancyMapTimeBins, rtpc.occupancyMapTimeBinsAverage);
+        }
+      }
+      for (size_t iv = 0; iv < v0s.size(); ++iv) {
+        const auto& v0 = v0s[iv];
+        const uint8_t type = v0.selection & o2::dataformats::V0WithClusters::TypeBits;
+        if (!type || (type & (type - 1)) || !(type & par.v0Types) || (par.v0BestForLegsOnly && !v0.isBestForLegs()) || (par.v0SkipFar && v0.isFar())) {
+          continue;
+        }
+        ++mV0Count[1];
+        for (int ip = 0; ip < 2; ++ip) {
+          ++mProcessingStats.nTrc;
+          ++mV0Count[2];
+          int why = 0;
+          const bool ok = prepareV0Leg(v0, ip, resTrack, &why);
+          if (ok) {
+            ++mV0Count[3];
+          } else {
+            ++mV0Count[4];
+          }
+          if (closure) {
+            const auto& prong = v0.prong(ip);
+            rec = ClosureRecord{};
+            rec.tf = static_cast<int>(entry);
+            rec.iv = static_cast<int>(iv);
+            rec.ip = ip;
+            rec.srcIndex = reader.getSrcIndex(iv);
+            rec.src = prong.gid.getSource();
+            rec.flags = prong.flags;
+            rec.pid = prong.track.getPID();
+            rec.why = why;
+            rec.nClITS = static_cast<int>(prong.clITS.size());
+            rec.nClTPC = static_cast<int>(prong.clTPC.size());
+            rec.refMass = reader.getRefMass(iv);
+            rec.refMassErr = reader.getRefMassErr(iv);
+            rec.massK0 = v0.massK0;
+            rec.r = v0.r;
+            rec.timeMUS = prong.hasITS() ? prong.timeMUS : v0.pvTimeMUS;
+            rec.x = prong.track.getX();
+            rec.alpha = prong.track.getAlpha();
+            for (int k = 0; k < 5; ++k) {
+              rec.par[k] = prong.track.getParam(k);
+              rec.sig[k] = std::sqrt(prong.track.getDiagError2(k));
+            }
+            std::array<float, 3> pv{};
+            v0.v0.getProng(ip).getPxPyPzGlo(pv);
+            std::copy(pv.begin(), pv.end(), rec.pVtx);
+            for (const auto& f : resTrack.info) {
+              rec.nITS += f.detIdx == Detector::DetITS;
+              rec.nTPC += f.detIdx == Detector::DetTPC;
+              rec.nTOF += f.detIdx == Detector::DetTOF;
+            }
+            if (!ok && resTrack.failedFrame >= 0 && resTrack.failedFrame < static_cast<int>(resTrack.info.size())) {
+              rec.failFrame = resTrack.failedFrame;
+              rec.failDet = resTrack.info[resTrack.failedFrame].detIdx;
+            }
+            if (ok) {
+              rec.status = 1;
+              rec.chi2 = resTrack.kfFit.chi2;
+              rec.ndf = 2 * (rec.nITS + rec.nTPC + rec.nTOF) - 5;
+              auto atStored = resTrack.track;
+              if (prop->propagateToAlphaX(atStored, nullptr, prong.track.getAlpha(), prong.track.getX(), false, par.maxSnp, par.maxStep, 1, corrType)) {
+                rec.status = 2;
+                for (int k = 0; k < 5; ++k) {
+                  rec.dpar[k] = static_cast<float>(atStored.getParam(k) - prong.track.getParam(k));
+                  rec.sigR[k] = static_cast<float>(std::sqrt(atStored.getDiagError2(k)));
+                }
+              }
+              auto atVtx = resTrack.track;
+              if (rec.status == 2 && prop->propagateToAlphaX(atVtx, nullptr, v0.v0.getProng(ip).getAlpha(), v0.v0.getProng(ip).getX(), false, par.maxSnp, par.maxStep, 1, corrType)) {
+                rec.status = 3;
+                std::array<double, 3> p{};
+                atVtx.getPxPyPzGlo(p);
+                for (int k = 0; k < 3; ++k) {
+                  rec.pVtxR[k] = static_cast<float>(p[k]);
+                }
+              }
+            }
+            if (mTPC && prong.hasTPC()) {
+              Track trkT;
+              trkT.track = convertTrack<double>(static_cast<const o2::track::TrackParCov&>(prong.tpc));
+              trkT.track.setPID(resTrack.track.getPID(), true);
+              resetCovarianceAsTPCRefit(trkT.track);
+              const auto tpcIn = trkT.track;
+              const float time0MUS = prong.tpc.getTime0() * o2::constants::lhc::LHCBunchSpacingMUS * 8;
+              if (mTPC->prepareV0Prong(prong, time0MUS, trkT)) {
+                resetCovarianceAsTPCRefit(trkT.track);
+                if (trkT.fitTrack(static_cast<int>(trkT.info.size()) - 1, 0, false, false) &&
+                    prop->propagateToAlphaX(trkT.track, nullptr, tpcIn.getAlpha(), tpcIn.getX(), false, par.maxSnp, par.maxStep, 1, corrType)) {
+                  rec.statusT = 2;
+                  for (int k = 0; k < 5; ++k) {
+                    rec.dparT[k] = static_cast<float>(trkT.track.getParam(k) - prong.tpc.getParam(k));
+                    rec.sigT[k] = std::sqrt(prong.tpc.getDiagError2(k));
+                  }
+                }
+              }
+            }
+            closure->Fill();
+          }
+          if (ok && buildGBLTrack(resTrack, 0, gblTraj)) { // no vertex: one trajectory per prong (the common vertex: step V5)
+            ++mProcessingStats.nTrcNoPVAcc;
+          }
+        }
+      }
+      writeMilleRecords(gblTraj);
+      gblTraj.clear();
+    }
+    LOGP(info, "v0-ext {}: {} TFs processed; Processing stats: {}", file, nDone, mProcessingStats.asString());
+  }
+  LOGP(info, "v0-ext: {} V0s read, {} of the accepted types; {} prongs tried, {} prepared, {} lost (no accepted detector combination or failed fit); {} TFs w/o TPC map; {} inward refits repeated w/o their outermost TPC points",
+       mV0Count[0], mV0Count[1], mV0Count[2], mV0Count[3], mV0Count[4], mV0Count[5], mV0OuterDrops);
+  if (mTFNoScaler) {
+    LOGP(info, "{} TFs without a TPC scaler object (derivative map on: skipped)", mTFNoScaler);
+  }
+  mGBLStatSingle.print("Single-track");
+  if (closureFile) {
+    closureFile->cd();
+    closure->Write();
+    LOGP(info, "v0-ext: closure tree v0leg with {} prongs written to {}", closure->GetEntries(), closureFile->GetName());
+    closureFile->Close();
+  }
+}
+
+// One prong of a V0 as a collision track: seed = the stored reconstruction track (inner point, covariance reset as the reconstruction's
+// refit, the decay species' mass), the detectors (radial order) append the points of its raw clusters outward continuing the fit, then
+// the inward refit to the innermost point, from the outermost point with the covariance reset again. The TPC clusters are transformed at the prong's time (TPC-only prongs: the time of the V0's primary vertex). false:
+// rejected.
+bool AlignmentSpec::prepareV0Leg(const o2::dataformats::V0WithClusters& v0, int ip, Track& resTrack, int* why)
+{
+  // why (closure tree): bits 0-7 the detectors (O2 DetID) whose points were prepared, + 256 * reason of a rejection (1 obligatory
+  // detector failed, 2 detector combination not accepted, 3 inward KF refit failed)
+  int whyDummy = 0;
+  int& reason = why ? *why : whyDummy;
+  reason = 0;
+  const auto& prong = v0.prong(ip);
+  resTrack = Track{};
+  resTrack.gid = prong.gid;
+  resTrack.track = convertTrack<double>(prong.track);
+  const int pid = mParams->v0StoredPID ? static_cast<int>(prong.track.getPID()) : v0.legPID(ip);
+  resTrack.track.setPID(o2::track::PID(static_cast<o2::track::PID::ID>(pid >= 0 ? pid : o2::track::PID::Pion)), true);
+  resTrack.inputPar = resTrack.track;
+  resetCovarianceAsTPCRefit(resTrack.track);
+  const TrackD seed = resTrack.track;
+  resTrack.kfFit.chi2 = 0.f;
+  const float timeMUS = prong.hasITS() ? prong.timeMUS : v0.pvTimeMUS;
+  int nOK = 0;
+  DetID::mask_t contributed;
+  for (auto* det : mDetectors) { // in the order of the radial position
+    const int detID = det->getO2DetID();
+    if (detID < 0) {
+      continue;
+    }
+    if (det->prepareV0Prong(prong, timeMUS, resTrack)) {
+      contributed.set(detID);
+      reason |= 1 << detID;
+      ++nOK;
+    } else if (mObligatoryDets[detID]) {
+      reason |= 256 * 1;
+      return false;
+    }
+  }
+  if (!nOK || !isAcceptedDetCombination(contributed)) {
+    reason |= 256 * 2;
+    return false;
+  }
+  if (!resTrack.track.isValid()) {
+    reason |= 256 * 3;
+    return false;
+  }
+  // the inward refit; if it stops among the outermost TPC points (soft pions near their turning point), those beyond are dropped and the
+  // refit repeated from the new outermost point (the outward state there is kept from the first pass: refit from the last kept one)
+  const auto outward = resTrack;
+  for (int attempt = 0;; ++attempt) {
+    resTrack.track = outward.track;
+    if (attempt > 0) { // the outward state at the new outermost point: refit outward from the innermost one over the kept points
+      resTrack.track = seed;
+      if (!resTrack.fitTrack(0, static_cast<int>(resTrack.info.size()) - 1, false, false)) {
+        reason |= 256 * 3;
+        return false;
+      }
+    }
+    resetCovarianceAsTPCRefit(resTrack.track);
+    resTrack.kfFit.chi2 = 0.f;
+    if (resTrack.fitTrack(static_cast<int>(resTrack.info.size()) - 1, 0, false, false)) {
+      break;
+    }
+    const int iFail = resTrack.failedFrame, nFrames = static_cast<int>(resTrack.info.size());
+    if (attempt >= V0MaxOuterDropRetries || iFail < 0 || nFrames - iFail > V0MaxOuterDropPoints || resTrack.info[iFail].detIdx != Detector::DetTPC) {
+      reason |= 256 * 3;
+      return false;
+    }
+    resTrack.info.resize(iFail); // the failed point and those outside of it
+    ++mV0OuterDrops;
+  }
+  resTrack.kfInnerPar = resTrack.track;
   return true;
 }
 
@@ -2104,16 +2449,16 @@ void AlignmentSpec::updateTimeDependentParams(ProcessingContext& pc)
     initOnFirstTF();
   }
   if (mOutOpt[o2::alignrs::OutputOpt::ProcessData]) {
-    if (Params::Instance().usePVConstraintMinTracks > 0 && !mCosmicsExt) { // cosmics do not come from the vertex
+    if (Params::Instance().usePVConstraintMinTracks > 0 && !mCosmicsExt && !mV0Ext) { // cosmics do not come from the vertex; v0-ext: no mean vertex yet
       pc.inputs().get<o2::dataformats::MeanVertexObject*>("meanvtx");      // triggers finaliseCCDB
     }
     if (mTRD) {
       pc.inputs().get<o2::trd::CalVdriftExB*>("calvdexb"); // triggers finaliseCCDB
     }
-    if (mTPC && !mCosmicsExt && !mResidualExt) { // cosmics, residual-ext: the static (or ideal) map, set per TF
+    if (mTPC && !mCosmicsExt && !mResidualExt && !mV0Ext) { // cosmics, residual-ext, v0-ext: the static (or ideal) map, set per TF
       updateTPCCalibration(pc); // must precede initOnFirstTF: the drift calibration DOFs need the maps
     }
-    if (mITS && mCosmicsExt) {
+    if (mITS && (mCosmicsExt || mV0Ext)) {
       pc.inputs().get<o2::itsmft::TopologyDictionary*>("cldictITS"); // triggers finaliseCCDB (ITS3 is not supported for cosmics)
     }
   }
@@ -2180,7 +2525,7 @@ void AlignmentSpec::initOnFirstTF()
   if (mTRD) {
     mTRD->initCalib();
   }  
-  if (!mOutOpt[o2::alignrs::OutputOpt::MilleRes] && !mCosmicsExt && !mResidualExt) { // the vertexer is not used for cosmics / residual-ext
+  if (!mOutOpt[o2::alignrs::OutputOpt::MilleRes] && !mCosmicsExt && !mResidualExt && !mV0Ext) { // the vertexer is not used for cosmics / residual-ext / v0-ext
     initVertexer();
   }
 }
@@ -3699,7 +4044,7 @@ void AlignmentSpec::finaliseCCDB(ConcreteDataMatcher& matcher, void* obj)
   }
 }
 
-DataProcessorSpec getAlignmentSpec(GTrackID::mask_t srcTracks, GTrackID::mask_t detectors, const std::vector<DetID::mask_t>& detCombinations, bool cosmicsExt, bool residualExt, bool useMC, bool withITS3, bool requestCTPLumi, o2::alignrs::OutputEnum out, bool itsStag)
+DataProcessorSpec getAlignmentSpec(GTrackID::mask_t srcTracks, GTrackID::mask_t detectors, const std::vector<DetID::mask_t>& detCombinations, bool cosmicsExt, bool residualExt, bool useMC, bool withITS3, bool requestCTPLumi, o2::alignrs::OutputEnum out, bool itsStag, const std::string& v0Files)
 {
   auto dataRequest = std::make_shared<DataRequest>();
   dataRequest->setITSPerLayer(itsStag);
@@ -3710,6 +4055,8 @@ DataProcessorSpec getAlignmentSpec(GTrackID::mask_t srcTracks, GTrackID::mask_t 
     if (residualExt) { // no data input: the residual files are read by the task, triggered once by the dummy
       dataRequest->inputs.emplace_back("dummy", "GLO", "DUMMY_OUT", 0);
       dataRequest->inputs.emplace_back("meanvtx", "GLO", "MEANVERTEX", 0, Lifetime::Condition, ccdbParamSpec("GLO/Calib/MeanVertex", {}, 1));
+    } else if (!v0Files.empty()) { // v0-ext, no data input: the V0 files are read by the task, triggered once by the dummy
+      dataRequest->inputs.emplace_back("dummy", "GLO", "DUMMY_OUT", 0);
     } else if (cosmicsExt) {
       dataRequest->requestCosmicExtTracks(useMC);
     } else {
@@ -3730,17 +4077,17 @@ DataProcessorSpec getAlignmentSpec(GTrackID::mask_t srcTracks, GTrackID::mask_t 
     if (detMask[DetID::TRD]) { // the tracklet transformation needs the drift velocity and ExB
       dataRequest->inputs.emplace_back("calvdexb", "TRD", "CALVDRIFTEXB", 0, Lifetime::Condition, ccdbParamSpec("TRD/Calib/CalVdriftExB"));
     }
-    if (cosmicsExt && detMask[DetID::ITS]) {
+    if ((cosmicsExt || !v0Files.empty()) && detMask[DetID::ITS]) {
       dataRequest->inputs.emplace_back("cldictITS", "ITS", "CLUSDICT", 0, Lifetime::Condition, ccdbParamSpec("ITS/Calib/ClusterDictionary"));
     }
-    if (detMask[DetID::TPC] && !cosmicsExt && !residualExt) {
+    if (detMask[DetID::TPC] && !cosmicsExt && !residualExt && v0Files.empty()) {
       // the cluster transformation: the maps are delivered per TF, the drift calibration they
       // account for is read from the CCDB just to be able to interpret the fitted drift correction
       o2::tpc::VDriftHelper::requestCCDBInputs(dataRequest->inputs);
       dataRequest->inputs.emplace_back("corrMap", o2::header::gDataOriginTPC, "TPCCORRMAP", 0, Lifetime::Timeframe);
     }
     ggRequest = std::make_shared<o2::base::GRPGeomRequest>(true,                              // orbitResetTime
-                                                           false,                             // GRPECS=true
+                                                           !v0Files.empty(),                  // GRPECS: v0-ext needs the HBFs per TF (occupancy map)
                                                            true,                              // GRPLHCIF
                                                            true,                              // GRPMagField
                                                            true,                              // askMatLUT
@@ -3772,7 +4119,7 @@ DataProcessorSpec getAlignmentSpec(GTrackID::mask_t srcTracks, GTrackID::mask_t 
     .name = "barrel-alignment",
     .inputs = dataRequest->inputs,
     .outputs = {},
-    .algorithm = AlgorithmSpec{adaptFromTask<AlignmentSpec>(dataRequest, ggRequest, srcTracks, detMask, detCombinations, cosmicsExt, residualExt, useMC, withITS3, out)},
+    .algorithm = AlgorithmSpec{adaptFromTask<AlignmentSpec>(dataRequest, ggRequest, srcTracks, detMask, detCombinations, cosmicsExt, residualExt, useMC, withITS3, out, v0Files)},
     .options = opts};
 }
 } // namespace o2::alignrs

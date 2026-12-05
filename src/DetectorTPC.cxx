@@ -39,11 +39,13 @@
 #include "O2Align/TPCClusterCorrections.h"
 #include "O2Align/TPCMap.h"
 #include "O2Align/TrackFit.h"
+#include "O2Align/V0Input.h"
 #include "TPCFastTransformPOD.h"
 
 #include "GPUO2ExternalUser.h"
 #include "GPUParam.h"
 #include "GPUParam.inc"
+#include "GPUTPCGMPropagator.h"
 
 namespace o2::alignrs
 {
@@ -111,6 +113,8 @@ struct SelectedCluster {
   int16_t state{0};
   float x{0.f}, y{0.f}, z{0.f};
   bool road{false}; // cosmics: found in the road, not attached to the leg
+  float time{-1.f}; // v0-ext: cluster time [time bins] and max charge, for the reconstruction's cluster error model (occupancy, charge)
+  float qMax{0.f};
   /// Y of the cluster in the lab frame, used to order the clusters of a cosmic along its flight
   float yLab() const
   {
@@ -133,7 +137,7 @@ void applyClusterShift(const TPCMap* shift, SelectedCluster& sel)
 
 /// charge-weighted merge of the clusters of a track on neighbouring pad-rows of the same sector
 struct SuperCluster {
-  explicit SuperCluster(const SelectedCluster& c) : sector(c.sector), firstRow(c.row) { add(c); }
+  explicit SuperCluster(const SelectedCluster& c) : sector(c.sector), firstRow(c.row), time(c.time), qMax(c.qMax) { add(c); }
   void add(const SelectedCluster& c)
   {
     const float w = c.qTot > 0.f ? c.qTot : 1.f; // clusters stored w/o the charge: equal weights instead of a NaN position
@@ -151,6 +155,7 @@ struct SuperCluster {
   double alpha() const { return o2::math_utils::detail::sector2Angle<double>(sector % (o2::tpc::constants::MAXSECTOR / 2)); }
 
   uint8_t sector{0}, firstRow{0};
+  float time{-1.f}, qMax{0.f}; // of the first cluster, as the GPU refit takes them for the errors of a merged row
   int16_t state{0};
   bool road{false};
   int nClusters{0};
@@ -628,6 +633,109 @@ int DetectorTPC::prepareCosmicLeg(const o2::dataformats::TrackCosmicsExtended& c
          selected.empty() ? 0.f : selected[0].y, selected.empty() ? 0.f : selected[0].z, selected.empty() ? 0.f : selected[0].qTot, ref.asString());
   }
   return nClUsed;
+}
+
+// The TPC clusters of a V0 prong (v0-ext): transformed as the cosmics' (the static map of the TF, on the maps' drift frame and with the
+// derivative and the sector-edge term if configured, else the map as it is; the TF's drift velocity and t0 set by the caller) at the
+// prong's time, merged only within a pad row and with the cluster errors of the reconstruction's refit (GPUTrackingRefit): the GPU
+// parametrisation of the full GPUParam (setV0ErrorParam: the GPU_rec_tpc settings and the TF's occupancy map) at the cluster's time and
+// charges (the charge average running inward, as the inward refit), the sharing-map byte of the reconstruction (state), the
+// systematic IFC / C12 terms; then clsErrScale* and extraClsErr*TPC as for the other inputs. Fitted outward from the seed prepared by
+// the inner detectors. The per-cluster tables by the track (clusterBias*, centreTable) are not applied.
+bool DetectorTPC::prepareV0Prong(const o2::dataformats::V0Prong& prong, float timeMUS, Track& resTrack)
+{
+  const auto& params = Params::Instance();
+  if (!prong.hasTPC() || prong.clTPC.empty()) {
+    return false;
+  }
+  if (!mCorrMaps || !mTPCParam) {
+    LOGP(fatal, "TPC correction maps ({}) and GPUParam ({}) must be set before processing TPC tracks", (void*)mCorrMaps, (void*)mTPCParam);
+  }
+  const auto& errParam = mV0ErrorParam ? *mV0ErrorParam : *mTPCParam;
+  const int nClus = static_cast<int>(prong.clTPC.size());
+  if (nClus < params.minTPCClusters) {
+    return false;
+  }
+  const float tOffset = timeMUS / (o2::constants::lhc::LHCBunchSpacingMUS * 8);
+  // the clusters are stored in the order of the track's references: outermost first
+  int iNext = nClus - 1;
+  auto nextCluster = [&]() -> std::optional<SelectedCluster> {
+    while (iNext >= 0) {
+      const auto& cc = prong.clTPC[iNext--];
+      if (cc.row > params.maxTPCPadRow) { // outward: all following clusters have a larger pad-row
+        iNext = -1;
+        break;
+      }
+      if (!isClusterAccepted(cc.cl, cc.row)) {
+        continue;
+      }
+      SelectedCluster sel{.sector = cc.sector, .row = cc.row, .qTot = static_cast<float>(cc.cl.getQtot()), .state = cc.shMap};
+      sel.time = cc.cl.getTime();
+      sel.qMax = static_cast<float>(cc.cl.getQmax());
+      if (mDriftNorm.on || mDerivative || mEdgeTerm) {
+        mCorrMaps->TransformIdeal(cc.sector, cc.row, cc.cl.getPad(), cc.cl.getTime(), sel.x, sel.y, sel.z, tOffset);
+        if (mDriftNorm.on) {
+          sel.z = driftNormZ(mDriftNorm, sel.z, cc.sector >= 18, mDriftNorm.vD0, mDriftNorm.t00);
+        }
+        correctCluster(cc.sector, cc.row, sel.x, sel.x, sel.y, sel.z);
+      } else {
+        mCorrMaps->Transform(cc.sector, cc.row, cc.cl.getPad(), cc.cl.getTime(), sel.x, sel.y, sel.z, tOffset);
+      }
+      applyClusterShift(mClusterShift, sel);
+      return sel;
+    }
+    return std::nullopt;
+  };
+  std::vector<SuperCluster> rows; // merged within a pad row (as the reconstruction), outward
+  int npntCut = params.minTPCClusters;
+  forEachSuperCluster(nextCluster, 1, npntCut, [&](const SuperCluster& sc) {
+    rows.push_back(sc);
+    return true;
+  });
+  if (static_cast<int>(rows.size()) < npntCut) {
+    return false;
+  }
+  // the charge average of the error parametrisation, running inward from the outermost row as in the inward refit
+  std::vector<float> invAvgCharge(rows.size(), 0.f);
+  float sumInvSqrtCharge = 0.f;
+  for (int i = static_cast<int>(rows.size()) - 1, n = 1; i >= 0; --i, ++n) {
+    sumInvSqrtCharge += rows[i].qMax > 0.f ? 1.f / std::sqrt(rows[i].qMax) : 0.f;
+    const float avg = sumInvSqrtCharge / n;
+    invAvgCharge[i] = avg * avg;
+  }
+  auto prop = o2::base::PropagatorD::Instance();
+  auto trkParam = resTrack.track; // the fit of the seed prepared by the inner detectors continues outward, w/o resetting its covariance
+  float chi2 = 0.f;
+  const size_t nPointsIni = resTrack.info.size();
+  int npoints = 0;
+  for (size_t i = 0; i < rows.size(); ++i) {
+    const auto& sc = rows[i];
+    const auto pnt3D = sc.position();
+    if (!prop->propagateToAlphaX(trkParam, nullptr, sc.alpha(), pnt3D[0], false, params.maxSnp, params.maxStep, 1, static_cast<o2::base::PropagatorD::MatCorrType>(params.corrType))) {
+      break;
+    }
+    float err2Y = 0.f, err2Z = 0.f;
+    o2::gpu::GPUTPCGMPropagator::GetErr2(err2Y, err2Z, errParam, static_cast<float>(trkParam.getSnp()), static_cast<float>(trkParam.getTgl()), pnt3D[2],
+                                         static_cast<float>(trkParam.getX()), static_cast<float>(trkParam.getY()), sc.meanRow(), sc.state, sc.sector, sc.time,
+                                         invAvgCharge[i], sc.qMax > 0.f ? 1.f / sc.qMax : 0.f, false);
+    std::array<float, 3> cov{err2Y * params.clsErrScaleYTPC * params.clsErrScaleYTPC + params.extraClsErrYTPC * params.extraClsErrYTPC, 0.f,
+                             err2Z * params.clsErrScaleZTPC * params.clsErrScaleZTPC + params.extraClsErrZTPC * params.extraClsErrZTPC};
+    const std::array<double, 2> pos{pnt3D[1], pnt3D[2]};
+    const std::array<double, 3> covD{cov[0], cov[1], cov[2]};
+    chi2 += static_cast<float>(trkParam.getPredictedChi2Quiet(pos, covD));
+    if (!trkParam.update(pos, covD)) {
+      break;
+    }
+    resTrack.info.push_back(superClusterFrame(mDetIdx, sc, pnt3D, cov));
+    ++npoints;
+  }
+  if (npoints < npntCut) {
+    resTrack.info.resize(nPointsIni);
+    return false;
+  }
+  resTrack.track = trkParam;
+  resTrack.kfFit.chi2 += chi2;
+  return true;
 }
 
 int DetectorTPC::getMinCosmicMeasurements() const

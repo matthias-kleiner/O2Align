@@ -29,6 +29,7 @@
 #include "MathUtils/Utils.h"
 #include "O2Align/ResidualReader.h"
 #include "O2Align/DetectorITS.h"
+#include "O2Align/V0Input.h"
 #include "O2Align/CosmicsITSClean.h"
 #include "DataFormatsITSMFT/DPLAlpideParam.h"
 #include "O2Align/Params.h"
@@ -665,6 +666,57 @@ bool DetectorITS::prepareResidualTrack(const ResidualTrack& trk, Track& resTrack
   const size_t nPointsIni = resTrack.info.size();
   resTrack.info.insert(resTrack.info.end(), frames.begin(), frames.end());
   return resTrack.continueFitOutward(static_cast<int>(nPointsIni));
+}
+
+// The ITS clusters of a V0 prong (v0-ext): the raw compact clusters of its ITS track or afterburner tracklet with the pattern bytes
+// stored with the prong (pattern not in the dictionary or group pattern), converted with the topology dictionary as the collision
+// clusters (makeClusterPoint: dictionary errors + extraClsErr*ITS, the chip-edge flags); the edge-biased ones are discarded. Appended in
+// the order of the layers, the fit of the seed continued outward over them. Minimum: minITSClsTrack (minITSClsAB for a tracklet).
+bool DetectorITS::prepareV0Prong(const o2::dataformats::V0Prong& prong, float /*timeMUS*/, Track& resTrack)
+{
+  const auto& params = Params::Instance();
+  if (!prong.hasITS() || prong.clITS.empty()) {
+    return false;
+  }
+  if (mIsITS3) {
+    LOGP(fatal, "ITS3 is not supported for the v0-ext input");
+  }
+  if (!mITSDict) {
+    LOGP(fatal, "ITS topology dictionary is not set");
+  }
+  const bool findOverlaps = params.ITSOverlapMargin > 0;
+  bool hasRequestedChip = mRequestedChip.empty();
+  std::vector<FrameInfoExt> frames;
+  for (const auto& cl : prong.clITS) {
+    const o2::itsmft::CompClusterExt comp(cl.row, cl.col, cl.pattID, cl.chipID);
+    const bool needsPattern = cl.pattID == o2::itsmft::CompCluster::InvalidPatternID || mITSDict->isGroup(cl.pattID);
+    if (needsPattern && (cl.pattEntry < 0 || cl.pattEntry >= static_cast<int>(prong.itsPatterns.size()))) {
+      continue; // the pattern was not stored
+    }
+    auto pattIt = prong.itsPatterns.begin() + (needsPattern ? cl.pattEntry : 0);
+    auto frame = makeClusterPoint(comp, pattIt, findOverlaps);
+    if (frame.cluster.getBits() && frame.cluster.isBitSet(DetectorITS::EdgeFlags::Biased)) {
+      continue;
+    }
+    hasRequestedChip = hasRequestedChip || mRequestedChip[frame.cluster.getSensorID()];
+    frames.push_back(frame);
+  }
+  if (static_cast<int>(frames.size()) < (prong.isITSAB() ? params.minITSClsAB : params.minITSClsTrack) || !hasRequestedChip) {
+    if (params.verbose > 1) {
+      LOGP(info, "V0ITS prong {}: {} of {} stored clusters usable, requested chip {}", prong.gid.asString(), frames.size(), prong.clITS.size(), hasRequestedChip);
+    }
+    return false;
+  }
+  std::stable_sort(frames.begin(), frames.end(), [](const auto& a, const auto& b) { return a.lr != b.lr ? a.lr < b.lr : a.x < b.x; });
+  const size_t nFramesIni = resTrack.info.size();
+  resTrack.info.insert(resTrack.info.end(), frames.begin(), frames.end());
+  const bool ok = resTrack.continueFitOutward(static_cast<int>(nFramesIni));
+  if (!ok && params.verbose > 1) {
+    LOGP(info, "V0ITS prong {}: outward fit failed at point {} of {} (layers {}); seed {}", prong.gid.asString(), resTrack.failedFrame - static_cast<int>(nFramesIni), frames.size(),
+         [&] { std::string l; for (const auto& f : frames) { l += std::to_string(f.lr) + " x" + std::to_string(f.x).substr(0, 5) + " a" + std::to_string(f.alpha).substr(0, 5) + ","; } return l; }(),
+         resTrack.track.asString());
+  }
+  return ok;
 }
 
 int DetectorITS::prepareCosmicLeg(const o2::dataformats::TrackCosmicsExtended& cosm, int leg, const o2::track::TrackParCovD& ref, std::vector<FrameInfoExt>& frames)

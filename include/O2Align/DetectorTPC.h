@@ -58,6 +58,10 @@ class DetectorTPC final : public Detector
   bool prepareTrack(o2::globaltracking::RecoContainer* recoData, const GlobalIDSet& ids, Track& resTrack) final;
   int prepareCosmicLeg(const o2::dataformats::TrackCosmicsExtended& cosm, int leg, const o2::track::TrackParCovD& ref, std::vector<FrameInfoExt>& frames) final;
   bool prepareResidualTrack(const ResidualTrack& trk, Track& resTrack) final;
+  bool prepareV0Prong(const o2::dataformats::V0Prong& prong, float timeMUS, Track& resTrack) final;
+  /// v0-ext: the GPUParam of the reconstruction's cluster errors (full GPU_rec_tpc settings, the TF's occupancy map); nullptr: the
+  /// default one (setTPCParam). Not owned
+  void setV0ErrorParam(const o2::gpu::GPUParam* par) { mV0ErrorParam = par; }
   int getMinCosmicMeasurements() const final;
 
   /// both must be provided by the caller before the 1st prepareTrack call
@@ -188,6 +192,7 @@ class DetectorTPC final : public Detector
 
   const o2::gpu::TPCFastTransformPOD* mCorrMaps{nullptr};
   const o2::gpu::GPUParam* mTPCParam{nullptr};
+  const o2::gpu::GPUParam* mV0ErrorParam{nullptr}; // see setV0ErrorParam
   o2::tpc::VDriftCorrFact mVDrift{}; // drift calibration accounted by mCorrMaps
   Volume* mEnvelope{nullptr};        // fictitious top volume, owner of the drift calibration DOFs
   std::vector<Volume*> mSensors;     // sector volumes, indexed by sector

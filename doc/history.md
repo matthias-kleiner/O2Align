@@ -968,3 +968,27 @@ Found in a code review of `ea32487`; each one checked on the laptop.
   with no trend ⇒ "after" looks broken in the collector; use `bef`. The scale differs per stack: collision multStack of w011 (fileInventory
   of staticMapCreatorCPM.C) 86.8 / 86.9 / 79.0 / 69.2 k vs tpcOccBef 1.356 M ⇒ `clusterBiasMultCosmScale` takes 1 or 4 values
   (0.0640, 0.0641, 0.0583, 0.0511 there).
+
+
+## 2026-12-05: v0-ext input, the V0 prongs from their raw clusters (`--v0-full-infile`, doc/V0s.md)
+
+- Purpose: K0s (later Λ) as a mass constraint on the charge-odd sagitta mode of the TPC map (o2_macros `gsi/o2align_v0/RECIPE.md`,
+  step V4 = this reader; V5 the common displaced vertex, V6 the mass constraint). Input = `o2-sv-study-workflow --full-output` (O2 PR
+  #16277, format v5), run 568041 production; O2Align carries a copy of the format header for O2 builds without it.
+- Closure on 568041 job 0000 (25 TFs, 2966 K0s of the V3 selection) against the stored reconstruction track, with the reconstruction's
+  maps (CCDB CorrectionMapV2 + DerivativeV2: the derivative scale from `TPC/Calib/Scaler` equals the production log's LumiScale per TF
+  to 1e-3), all clusters, the production's `GPU_rec_tpc.clusterError2AdditionalY/Z=0.3` and the stored PID: 99.8 % of the 5932 prongs
+  refitted; ITS-TPC prongs (38.5 %) |pull| median / RMS y 0.001 / 0.007, z 0.0004 / 0.002, snp 0.003 / 0.017, tgl 0.001 / 0.005, q/pt
+  0.11 / 0.36 (pull = difference / error of the stored track); K0s mass from both refitted legs − stored: median +0.13 MeV, |Δm| 50 % 0.75 MeV.
+- What it took: (1) the reconstruction's cluster errors (occupancy map, charges, sharing byte, production `GPU_rec_tpc`) and per-row merging;
+  (2) the reconstruction's covariance reset: O2Align's `resetTrackCovariance` (10 × |q/pt|) lost 12 % of the soft pions in the inward refit
+  (outermost TPC points cannot hold q/pt) → 5.8 %; (3) `propagateToAlphaX` requires |snp| < 0.9 × maxSnp at the target (0.77 with the
+  default 0.85): the remaining soft-pion losses → retry without the outermost TPC points beyond the failure (0.7 % lost at maxSnp 0.85,
+  0.06 % at 0.95); (4) the stored track's PID (the reconstruction's TPC dE/dx hypothesis: 51 % π, 25 % K, 16 % p, 5 % e among these legs)
+  for the closure: q/pt median pull 0.20 → 0.14; (5) `ITSOverlapEdgeRows=0`: the chip-edge rule dropped one of 4 ITS clusters of some
+  legs, which then went TPC-only (the 100σ tails in y).
+- Not reproducible by a refit (reconstruction procedures): q/pt of ITS-TPC (median 0.11σ): the matcher's track is the TPC tracker's fit
+  (with the trackTuneParams covariance, applied at the source) updated with the ITS clusters; emulating exactly that (stored TPC track +
+  the ITS points) agrees worse (q/pt 0.31σ) than the full refit, the cause is not traced further. Legs with TRD (stored track = TRD refit,
+  O2Align uses no TRD): q/pt 0.38σ, geometry ≤ 0.01σ. Afterburner legs without TRD (39 %): y, z, snp, tgl 0.06–0.24σ and the stored angle
+  errors 2.1× smaller than the refit's: the afterburner's own fit, not a refit (with the TRD refit they agree to ≤ 0.014σ).

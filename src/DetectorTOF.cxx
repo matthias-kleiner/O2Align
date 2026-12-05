@@ -20,6 +20,7 @@
 #include "MathUtils/Utils.h"
 #include "O2Align/ResidualReader.h"
 #include "O2Align/DetectorTOF.h"
+#include "O2Align/V0Input.h"
 #include "O2Align/Params.h"
 #include "DataFormatsGlobalTracking/TrackCosmicsExtended.h"
 #include "DetectorsBase/Propagator.h"
@@ -182,6 +183,24 @@ bool DetectorTOF::prepareResidualTrack(const ResidualTrack& trk, Track& resTrack
 
 // The raw TOF clusters of the cosmic do not carry the errors: those of a pad are used. Among the clusters of the leg (the one matched to
 // its track and those found on the road) the one closest to the reference track is taken.
+// The TOF cluster matched to a V0 prong (v0-ext): the pad of its channel with the pad errors (the stored cluster has no shape), appended
+// and the fit continued outward.
+bool DetectorTOF::prepareV0Prong(const o2::dataformats::V0Prong& prong, float /*timeMUS*/, Track& resTrack)
+{
+  constexpr float SigY2 = o2::tof::Geo::XPAD * o2::tof::Geo::XPAD / 12.f;
+  constexpr float SigZ2 = o2::tof::Geo::ZPAD * o2::tof::Geo::ZPAD / 12.f;
+  if (!prong.hasTOF() || prong.clTOF.empty()) {
+    return false;
+  }
+  const auto pnt = makeClusterPoint(prong.clTOF.front().channel, SigY2, SigZ2, 0.f);
+  if (!pnt.isValid()) {
+    return false;
+  }
+  const size_t nPointsIni = resTrack.info.size();
+  resTrack.info.push_back(pnt);
+  return resTrack.continueFitOutward(static_cast<int>(nPointsIni));
+}
+
 int DetectorTOF::prepareCosmicLeg(const o2::dataformats::TrackCosmicsExtended& cosm, int leg, const o2::track::TrackParCovD& ref, std::vector<FrameInfoExt>& frames)
 {
   const auto& params = Params::Instance();
