@@ -992,3 +992,16 @@ Found in a code review of `ea32487`; each one checked on the laptop.
   the ITS points) agrees worse (q/pt 0.31σ) than the full refit, the cause is not traced further. Legs with TRD (stored track = TRD refit,
   O2Align uses no TRD): q/pt 0.38σ, geometry ≤ 0.01σ. Afterburner legs without TRD (39 %): y, z, snp, tgl 0.06–0.24σ and the stored angle
   errors 2.1× smaller than the refit's: the afterburner's own fit, not a refit (with the TRD refit they agree to ≤ 0.014σ).
+
+
+## 2026-12-05 (later): v0-ext reads TrackV0Extended (the PR's format) and the first version; MC truth test
+
+- O2 PR #16277 renamed the V0 class to `TrackV0Extended` and added the MC truth; the 568041 data files are of the first version
+  (`V0WithClusters`). The reader now works on `TrackV0Extended` and converts the old files (only the outer class differs; ROOT reads the
+  old `V0Prong` into the new one without warnings). Regression: the 568041 closure output is identical.
+- Truth test on a 23 kHz no-distortion Pb-Pb MC (O2DPG anchored to 572196, 38 TFs, 2847 true K0s; o2_macros `gsi/o2align_v0/RECIPE.md`):
+  first a charge-odd K0s mass slope b = −1.29 ± 0.12 MeV/GeV and a 5.0 MeV width (reconstruction 3.1 MeV, b ≈ 0) — the refit sat ~1 mm
+  off the stored tracks at the inner ITS layers: the MC is simulated and reconstructed with the geometry of its own simulation, O2Align
+  took the data's aligned geometry from the CCDB. With the MC's geometry: reco-like refit = stored (q/pt pull median 0.16σ), width
+  3.18 MeV, b = −0.008 ± 0.071; fit mode (O2Align cuts / errors, π mass) 3.22 MeV, b = −0.017 ± 0.076, mass −0.73 MeV (pt scale −0.25 %);
+  TPC-only refit 8.83 MeV, b error 0.22 (×2.9).

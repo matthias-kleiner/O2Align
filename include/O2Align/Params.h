@@ -104,7 +104,7 @@ struct Params : public o2::conf::ConfigurableParamHelper<Params> {
 
   // v0-ext (--v0-full-infile): the prongs of the V0s of o2-sv-study-workflow --full-output, each prong a collision-like track built from
   // its raw clusters (doc/V0s.md)
-  int v0Types = 1;                 // V0WithClusters::Selection type bits accepted (1 K0s, 2 Lambda, 4 anti-Lambda, 0x10 photon; OR-ed); a V0 with another type bit set too is skipped
+  int v0Types = 1;                 // TrackV0Extended::Selection type bits accepted (1 K0s, 2 Lambda, 4 anti-Lambda, 0x10 photon; OR-ed); a V0 with another type bit set too is skipped
   bool v0BestForLegsOnly = true;   // only the V0s flagged BestForLegs (each track in at most one V0)
   bool v0SkipFar = true;           // skip the far V0s (bit Far: both legs without ITS, beyond the inner maxR)
   int v0MaxTF = -1;                // max TFs processed per file (< 0: all)

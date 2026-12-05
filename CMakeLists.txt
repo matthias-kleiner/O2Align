@@ -83,14 +83,15 @@ if(OpenMP_CXX_FOUND)
   target_link_libraries(O2Align PRIVATE OpenMP::OpenMP_CXX)
 endif()
 
-# v0-ext input format (V0WithClusters.h of O2 PR #16277): O2Align's copy and its dictionary only if the O2 built against lacks it
+# v0-ext input format: TrackV0Extended.h of O2 PR #16277, O2Align's copy and its dictionary only if the O2 built against lacks it; the
+# outer class of its first version (V0WithClusters, O2Align/V0WithClusters.h, for the older files) always from O2Align
 get_target_property(O2ALIGN_DFGT_INCLUDES O2::DataFormatsGlobalTracking INTERFACE_INCLUDE_DIRECTORIES)
-find_file(O2ALIGN_O2_V0WITHCLUSTERS_H DataFormatsGlobalTracking/V0WithClusters.h PATHS ${O2ALIGN_DFGT_INCLUDES} NO_DEFAULT_PATH NO_CACHE)
-set(O2ALIGN_V0_DICT_HEADERS "")
-if(NOT O2ALIGN_O2_V0WITHCLUSTERS_H)
-  message(STATUS "O2 has no DataFormatsGlobalTracking/V0WithClusters.h: O2Align's copy and dictionary are used")
-  target_compile_definitions(O2Align PUBLIC O2ALIGN_OWN_V0WITHCLUSTERS)
-  set(O2ALIGN_V0_DICT_HEADERS include/O2Align/V0WithClusters.h)
+find_file(O2ALIGN_O2_TRACKV0EXTENDED_H DataFormatsGlobalTracking/TrackV0Extended.h PATHS ${O2ALIGN_DFGT_INCLUDES} NO_DEFAULT_PATH NO_CACHE)
+set(O2ALIGN_V0_DICT_HEADERS include/O2Align/V0WithClusters.h)
+if(NOT O2ALIGN_O2_TRACKV0EXTENDED_H)
+  message(STATUS "O2 has no DataFormatsGlobalTracking/TrackV0Extended.h: O2Align's copy and dictionary are used")
+  target_compile_definitions(O2Align PUBLIC O2ALIGN_OWN_TRACKV0EXTENDED)
+  set(O2ALIGN_V0_DICT_HEADERS include/O2Align/TrackV0Extended.h include/O2Align/V0WithClusters.h)
 endif()
 
 add_root_dictionary(O2Align

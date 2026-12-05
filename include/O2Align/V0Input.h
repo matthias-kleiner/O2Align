@@ -12,16 +12,13 @@
 /// \file V0Input.h
 /// \brief v0-ext input (--v0-full-infile): the V0s with the raw clusters of their prongs written by o2-sv-study-workflow --full-output
 /// (o2_v0s_full.root, tree v0sFull, one entry per TF), or a filtered copy of it in the same format (e.g. the K0s selection of
-/// o2_macros gsi/o2align_v0 step V3, with the reference masses per V0).
+/// o2_macros gsi/o2align_v0 step V3, with the reference masses per V0). Format TrackV0Extended.h (with MC truth on MC input), or its
+/// first version V0WithClusters (read and converted to TrackV0Extended).
 
 #ifndef O2_ALIGN_V0INPUT_H
 #define O2_ALIGN_V0INPUT_H
 
-#ifdef O2ALIGN_OWN_V0WITHCLUSTERS
-#include "O2Align/V0WithClusters.h"
-#else
-#include "DataFormatsGlobalTracking/V0WithClusters.h"
-#endif
+#include "O2Align/V0WithClusters.h" // includes TrackV0Extended.h (O2's or O2Align's copy)
 
 #include <memory>
 #include <string>
@@ -50,7 +47,9 @@ class V0Reader
   bool open(const std::string& file);
   long getEntries() const;
   bool readTimeFrame(long entry);
-  const std::vector<o2::dataformats::V0WithClusters>& getV0s() const { return *mV0s; }
+  const std::vector<o2::dataformats::TrackV0Extended>& getV0s() const { return mV0s; }
+  /// the file is of the first format version (V0WithClusters: no MC truth; TPC-only prongs' track shifted to the vertex time)
+  bool isOldFormat() const { return mOld != nullptr; }
   const o2::dataformats::V0sTFInfo& getTFInfo() const { return *mTFInfo; }
   const std::vector<unsigned int>& getOccupancyMap() const { return *mOccMap; }
   const o2::dataformats::TFIDInfo& getTFID() const { return *mTFID; }
@@ -62,7 +61,9 @@ class V0Reader
  private:
   std::unique_ptr<TFile> mFile;
   TTree* mTree = nullptr;
-  std::vector<o2::dataformats::V0WithClusters>* mV0s = nullptr;
+  std::vector<o2::dataformats::TrackV0Extended> mV0s;              // the V0s of the TF (converted if the file is of the old format)
+  std::vector<o2::dataformats::TrackV0Extended>* mNew = nullptr;   // branch object, format TrackV0Extended
+  std::vector<o2::dataformats::V0WithClusters>* mOld = nullptr;    // branch object, format V0WithClusters
   o2::dataformats::V0sTFInfo* mTFInfo = nullptr;
   std::vector<unsigned int>* mOccMap = nullptr;
   o2::dataformats::TFIDInfo* mTFID = nullptr;

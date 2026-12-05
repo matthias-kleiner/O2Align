@@ -50,7 +50,7 @@
 
 // #pragma link C++ class std::vector < o2::track::TrackParametrization < double>> + ;
 
-#ifdef O2ALIGN_OWN_V0WITHCLUSTERS // v0-ext input format, if the O2 built against lacks it (CMakeLists.txt)
+#ifdef O2ALIGN_OWN_TRACKV0EXTENDED // v0-ext input format, if the O2 built against lacks it (CMakeLists.txt)
 #pragma link C++ class o2::dataformats::V0TPCCluster + ;
 #pragma link C++ class std::vector < o2::dataformats::V0TPCCluster> + ;
 #pragma link C++ class o2::dataformats::V0ITSCluster + ;
@@ -60,9 +60,12 @@
 #pragma link C++ class o2::dataformats::V0TRDTracklet + ;
 #pragma link C++ class std::vector < o2::dataformats::V0TRDTracklet> + ;
 #pragma link C++ class o2::dataformats::V0Prong + ;
-#pragma link C++ class o2::dataformats::V0WithClusters + ;
-#pragma link C++ class std::vector < o2::dataformats::V0WithClusters> + ;
+#pragma link C++ class o2::dataformats::TrackV0Extended + ;
+#pragma link C++ class std::vector < o2::dataformats::TrackV0Extended> + ;
 #pragma link C++ class o2::dataformats::V0sTFInfo + ;
 #endif
+// the outer class of the first format version (O2Align/V0WithClusters.h), for reading the older files
+#pragma link C++ class o2::dataformats::V0WithClusters + ;
+#pragma link C++ class std::vector < o2::dataformats::V0WithClusters> + ;
 
 #endif

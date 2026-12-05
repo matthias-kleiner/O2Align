@@ -10,105 +10,22 @@
 // or submit itself to any jurisdiction.
 
 /// \file V0WithClusters.h
-/// O2Align copy of DataFormatsGlobalTracking/V0WithClusters.h, O2 PR #16277 (branch sv-full-output-pr 70fe29c89f, format v5 of
-/// o2-sv-study-workflow --full-output): compiled into O2Align (with its dictionary) only if the O2 it is built against lacks the header
-/// (CMake defines O2ALIGN_OWN_V0WITHCLUSTERS), see O2Align/V0Input.h. Same namespace, class names and members, so that ROOT reads the
-/// files written by O2.
-/// \brief Selected V0s with the raw clusters of their prongs, for offline refits (re-transformation of the clusters with any TPC map)
-///
-/// One entry per TF: the selected V0s, each self-contained (as TrackCosmicsExtended): its two prongs with their own raw clusters. A track
-/// used by several V0s of the TF is stored with each of them (V0WithClusters::nSharedLeg; prong gid identifies it within the TF). Per TF only
-/// the TPC transformation info, the TPC occupancy map and the TF ID. Only raw detector data are stored (TPC ClusterNative, ITS compact
-/// clusters + patterns, raw TOF time, TRD tracklet words); the TPC transformation, the ITS cluster dictionary and the geometry are applied offline. To reproduce the
-/// reconstruction's TPC refit, the per-TF TPC occupancy map (cluster errors) and the cluster sharing-map bytes are stored as well.
+/// \brief The outer V0 class of the first version of the format (o2-sv-study-workflow --full-output before its rename to TrackV0Extended,
+/// O2 sv-full-output 74031094c9 / 70fe29c89f, e.g. the 568041 V0 production v2 and its K0s selections), for reading those files only:
+/// identical to TrackV0Extended without the MC truth members. The prongs (V0Prong) and clusters are the classes of TrackV0Extended.h,
+/// which only added the MC members (ROOT reads the old ones with them left at their defaults). V0Reader converts to TrackV0Extended.
 
-#ifndef ALICEO2_V0_WITH_CLUSTERS_H
-#define ALICEO2_V0_WITH_CLUSTERS_H
+#ifndef O2_ALIGN_V0WITHCLUSTERS_H
+#define O2_ALIGN_V0WITHCLUSTERS_H
 
-#include <cstdint>
-#include <vector>
-#include <Rtypes.h>
-#include "ReconstructionDataFormats/V0.h"
-#include "ReconstructionDataFormats/GlobalTrackID.h"
-#include "ReconstructionDataFormats/Track.h"
-#include "DataFormatsTPC/TrackTPC.h"
-#include "DataFormatsTPC/ClusterNative.h"
-#include "SimulationDataFormat/MCCompLabel.h"
+#ifdef O2ALIGN_OWN_TRACKV0EXTENDED
+#include "O2Align/TrackV0Extended.h"
+#else
+#include "DataFormatsGlobalTracking/TrackV0Extended.h"
+#endif
 
 namespace o2::dataformats
 {
-
-/// raw TPC cluster attached to a prong's TPC track, with its address
-struct V0TPCCluster {
-  o2::tpc::ClusterNative cl{}; ///< raw cluster: time, pad, widths, charges, flags
-  uint8_t sector = 0;
-  uint8_t row = 0;
-  uint8_t shMap = 0; ///< byte of the reconstruction's TPC cluster sharing map (shared-cluster flags; the sharedmap input of the GPU refit,
-                     ///< which changes the refitted track noticeably)
-  ClassDefNV(V0TPCCluster, 1);
-};
-
-/// ITS cluster of a prong: the raw compact cluster (chip, anchor pixel, pattern ID) and its ROF; no coordinates
-struct V0ITSCluster {
-  uint16_t chipID = 0;
-  uint16_t row = 0;
-  uint16_t col = 0;
-  uint16_t pattID = 0;
-  int32_t pattEntry = -1; ///< start of the pattern bytes in the prong's V0Prong::itsPatterns (pattern not in the dictionary or group pattern), -1: none
-  int32_t rofBC = 0;      ///< start of the cluster's ROF in BCs since the start of the TF
-  ClassDefNV(V0ITSCluster, 1);
-};
-
-/// TOF cluster matched to a prong
-struct V0TOFCluster {
-  double timeRaw = 0.; ///< raw TOF time [ps] (the calibration is applied offline)
-  float tot = 0.f;     ///< time over threshold
-  int32_t channel = -1;
-  ClassDefNV(V0TOFCluster, 1);
-};
-
-/// TRD tracklet attached to a prong's TRD track
-struct V0TRDTracklet {
-  uint64_t word = 0;  ///< raw Tracklet64 word
-  int32_t trigBC = 0; ///< BC of its trigger since the start of the TF
-  uint8_t layer = 0;
-  ClassDefNV(V0TRDTracklet, 1);
-};
-
-/// prong track of a V0 with its raw clusters
-struct V0Prong {
-  enum Flags : uint8_t {
-    HasTPC = 0x1, ///< has a TPC track (tpc is valid, TPC clusters stored)
-    HasITS = 0x2, ///< has an ITS part (ITS clusters stored)
-    ITSAB = 0x4,  ///< the ITS part is an afterburner tracklet (ITS clusters attached to the TPC track in the ITS-TPC matching), not an ITS track
-    HasTOF = 0x8, ///< matched to a TOF cluster (stored)
-    HasTRD = 0x10 ///< has a TRD track (its tracklets stored)
-  };
-  GlobalTrackID gid{};                     ///< global track ID of the prong (only valid within the TF)
-  o2::track::TrackParCov track{};          ///< global track parameters as used by the V0 finder (inner point of the track)
-  o2::tpc::TrackTPC tpc{};                 ///< TPC-only track (default if none); z refers to its time0; its cluster references are only valid
-                                           ///< within the TF: the clusters are in clTPC
-  float timeMUS = 0.f;                     ///< time of the global track [mus since the TF start]
-  float timeErrMUS = 0.f;                  ///< its error [mus]
-  float chi2ITSTPC = -1.f;                 ///< chi2 of the ITS-TPC match (< 0: no ITS-TPC match)
-  std::vector<V0TPCCluster> clTPC;         ///< TPC clusters of the TPC track, in the order of its cluster references
-  std::vector<V0ITSCluster> clITS;         ///< ITS clusters of the ITS track or of the afterburner tracklet
-  std::vector<uint8_t> itsPatterns;        ///< pattern bytes (row span, column span, bitmap) of the ITS clusters that need them
-  std::vector<V0TOFCluster> clTOF;         ///< the matched TOF cluster (0 or 1)
-  std::vector<V0TRDTracklet> trdTracklets; ///< TRD tracklets of the TRD track
-  uint8_t flags = 0;                       ///< Flags
-  // TOF match of the reconstruction (HasTOF), for TOF PID: beta = tofLength / (c (tofSignal - V0WithClusters::evTimeTOF))
-  double tofSignal = 0.;       ///< calibrated TOF time of the match [ps since the TF start] (MatchInfoTOF::getSignal)
-  float tofLength = 0.f;       ///< integrated track length to the TOF cluster [cm] (from the track's start, as in the reconstruction)
-  float tofExpTime[5] = {0.f}; ///< expected times of flight [ps] for e, mu, pi, K, p (o2::track::PID 0-4) over tofLength
-  o2::MCCompLabel mcLabel{};   ///< MC label of the global track (MC input only; else not set)
-  bool hasTPC() const { return flags & HasTPC; }
-  bool hasITS() const { return flags & HasITS; }
-  bool isITSAB() const { return flags & ITSAB; }
-  bool hasTOF() const { return flags & HasTOF; }
-  bool hasTRD() const { return flags & HasTRD; }
-  ClassDefNV(V0Prong, 1);
-};
 
 /// selected V0 with its selection variables
 struct V0WithClusters {
@@ -197,16 +114,6 @@ struct V0WithClusters {
     }
   }
   ClassDefNV(V0WithClusters, 1);
-};
-
-/// per-TF quantities: the TPC transformation used in the reconstruction and the TPC occupancy
-struct V0sTFInfo {
-  float vDrift = 0.f; ///< drift velocity of the transformation [cm/time bin]
-  float t0 = 0.f;     ///< time offset of the transformation [time bins]
-  float lumi = 0.f;   ///< luminosity estimator the map was scaled with (TPCFastTransformPOD::getLumi)
-  float idc = 0.f;    ///< IDC estimator the map was scaled with (TPCFastTransformPOD::getIDC); TPC occupancy: branch tpcOccMap; the
-                      ///< refit with it also needs the HBFs per TF (GRPECSObject::getNHBFPerTF of the run)
-  ClassDefNV(V0sTFInfo, 1);
 };
 
 } // namespace o2::dataformats

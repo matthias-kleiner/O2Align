@@ -356,7 +356,7 @@ class AlignmentSpec final : public Task
   void process();
   void processCosmicExt(); // cosmic TrackCosmicsExtended input
   void processV0Ext();     // v0-ext input: the prongs of the V0s with their raw clusters (--v0-full-infile)
-  bool prepareV0Leg(const o2::dataformats::V0WithClusters& v0, int ip, Track& resTrack, int* why = nullptr);
+  bool prepareV0Leg(const o2::dataformats::TrackV0Extended& v0, int ip, Track& resTrack, int* why = nullptr);
 
  private:
   void updateTimeDependentParams(ProcessingContext& pc);
@@ -1657,16 +1657,16 @@ void AlignmentSpec::processV0Ext()
   std::unique_ptr<TFile> closureFile;
   TTree* closure = nullptr;
   struct ClosureRecord {
-    int tf = 0, iv = 0, ip = 0, srcIndex = 0, src = 0, flags = 0, status = 0, why = 0, nITS = 0, nTPC = 0, nTOF = 0, ndf = 0, nClITS = 0, nClTPC = 0, failFrame = -1, failDet = -1, pid = -1;
+    int tf = 0, iv = 0, ip = 0, srcIndex = 0, src = 0, flags = 0, status = 0, why = 0, nITS = 0, nTPC = 0, nTOF = 0, ndf = 0, nClITS = 0, nClTPC = 0, failFrame = -1, failDet = -1, pid = -1, fmt = 0, mcPDG = 0, v0mcPDG = 0, v0True = 0;
     float chi2 = 0.f, refMass = 0.f, refMassErr = 0.f, massK0 = 0.f, r = 0.f, timeMUS = 0.f, x = 0.f, alpha = 0.f;
     float par[5]{}, dpar[5]{}, sig[5]{}, sigR[5]{}, pVtx[3]{}, pVtxR[3]{};
     int statusT = 0;
-    float dparT[5]{}, sigT[5]{};
+    float dparT[5]{}, sigT[5]{}, mcP[3]{};
   } rec;
   if (par.v0ClosureTree && !closure) {
     closureFile.reset(TFile::Open(mNLanes > 1 ? fmt::format("v0closure_{}.root", mLane).c_str() : "v0closure.root", "recreate"));
     closure = new TTree("v0leg", "v0-ext: per prong the KF refit vs the stored reconstruction track");
-    closure->Branch("tf", &rec.tf);
+    closure->Branch("tf", &rec.tf);           // running index of the processed TFs over all input files
     closure->Branch("iv", &rec.iv);
     closure->Branch("ip", &rec.ip);
     closure->Branch("srcIndex", &rec.srcIndex);
@@ -1676,7 +1676,12 @@ void AlignmentSpec::processV0Ext()
     closure->Branch("why", &rec.why);         // prepareV0Leg: detectors prepared (bits = DetID) + 256 * rejection reason
     closure->Branch("failFrame", &rec.failFrame); // refit failed: the point at which it stopped (index from the innermost), its detector index
     closure->Branch("failDet", &rec.failDet);
-    closure->Branch("pid", &rec.pid);         // PID of the stored track (its mass in the material corrections of the reconstruction)
+    closure->Branch("pid", &rec.pid);
+    closure->Branch("fmt", &rec.fmt);         // input format: 1 TrackV0Extended, 0 V0WithClusters (its TPC-only prongs' track at the vertex time, else at time0)
+    closure->Branch("mcPDG", &rec.mcPDG);     // MC input: the prong's particle, its momentum at production (the decay point of a true V0)
+    closure->Branch("mcP", rec.mcP, "mcP[3]/F");
+    closure->Branch("v0mcPDG", &rec.v0mcPDG); // the V0's common mother (0: none) and TrackV0Extended::isMCTrue
+    closure->Branch("v0True", &rec.v0True);         // PID of the stored track (its mass in the material corrections of the reconstruction)
     closure->Branch("nClITS", &rec.nClITS);   // stored clusters
     closure->Branch("nClTPC", &rec.nClTPC);
     closure->Branch("nITS", &rec.nITS);       // points of the refit
@@ -1754,7 +1759,7 @@ void AlignmentSpec::processV0Ext()
       }
       for (size_t iv = 0; iv < v0s.size(); ++iv) {
         const auto& v0 = v0s[iv];
-        const uint8_t type = v0.selection & o2::dataformats::V0WithClusters::TypeBits;
+        const uint8_t type = v0.selection & o2::dataformats::TrackV0Extended::TypeBits;
         if (!type || (type & (type - 1)) || !(type & par.v0Types) || (par.v0BestForLegsOnly && !v0.isBestForLegs()) || (par.v0SkipFar && v0.isFar())) {
           continue;
         }
@@ -1772,13 +1777,18 @@ void AlignmentSpec::processV0Ext()
           if (closure) {
             const auto& prong = v0.prong(ip);
             rec = ClosureRecord{};
-            rec.tf = static_cast<int>(entry);
+            rec.tf = static_cast<int>(mProcessingStats.nTF) - 1; // running TF index over all input files
             rec.iv = static_cast<int>(iv);
             rec.ip = ip;
             rec.srcIndex = reader.getSrcIndex(iv);
             rec.src = prong.gid.getSource();
             rec.flags = prong.flags;
             rec.pid = prong.track.getPID();
+            rec.fmt = reader.isOldFormat() ? 0 : 1;
+            rec.mcPDG = prong.mcPDG;
+            std::copy(std::begin(prong.mcP), std::end(prong.mcP), rec.mcP);
+            rec.v0mcPDG = v0.mcPDG;
+            rec.v0True = v0.isMCTrue() ? 1 : 0;
             rec.why = why;
             rec.nClITS = static_cast<int>(prong.clITS.size());
             rec.nClTPC = static_cast<int>(prong.clTPC.size());
@@ -1876,7 +1886,7 @@ void AlignmentSpec::processV0Ext()
 // refit, the decay species' mass), the detectors (radial order) append the points of its raw clusters outward continuing the fit, then
 // the inward refit to the innermost point, from the outermost point with the covariance reset again. The TPC clusters are transformed at the prong's time (TPC-only prongs: the time of the V0's primary vertex). false:
 // rejected.
-bool AlignmentSpec::prepareV0Leg(const o2::dataformats::V0WithClusters& v0, int ip, Track& resTrack, int* why)
+bool AlignmentSpec::prepareV0Leg(const o2::dataformats::TrackV0Extended& v0, int ip, Track& resTrack, int* why)
 {
   // why (closure tree): bits 0-7 the detectors (O2 DetID) whose points were prepared, + 256 * reason of a rejection (1 obligatory
   // detector failed, 2 detector combination not accepted, 3 inward KF refit failed)

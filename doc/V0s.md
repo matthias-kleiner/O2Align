@@ -1,8 +1,10 @@
 # V0 prongs from their raw clusters (`--v0-full-infile`, v0-ext)
 
 The input is the output of `o2-sv-study-workflow --full-output` (`o2_v0s_full.root`, tree `v0sFull`, one entry per TF; format
-`V0WithClusters.h` of O2 PR #16277), or a filtered copy of it in the same format (e.g. a K0s selection with the per-V0 branches
-`refMass`, `refMassErr`, `srcIndex`, which are read if present). Per V0 the two prongs with their raw clusters (TPC `ClusterNative` with
+`TrackV0Extended.h` of O2 PR #16277, with the MC truth of prongs and V0 on MC input), or a filtered copy of it in the same format (e.g.
+a K0s selection with the per-V0 branches `refMass`, `refMassErr`, `srcIndex`, which are read if present). Files of the first format
+version (outer class `V0WithClusters`, before the rename; no MC truth; a TPC-only prong's `track` shifted to the vertex time instead of at
+its time0) are read through `O2Align/V0WithClusters.h` and converted (`V0Reader`); the format is detected from the class of branch `v0s`. Per V0 the two prongs with their raw clusters (TPC `ClusterNative` with
 the reconstruction's sharing-map byte, ITS compact clusters + pattern bytes, the matched TOF cluster, TRD tracklets), the reconstruction's
 track parameters and time; per TF the TPC drift velocity / t0, the TPC occupancy map and the TF ID. No other input is needed.
 
@@ -14,8 +16,12 @@ o2-dev-alignment-workflow --v0-full-infile o2_v0s_full.root --detectors ITS-TPC,
 
 `--v0-full-infile` takes one file, a comma-separated list or a `.txt` file with one per line; it replaces `--track-sources`. The files
 are read in one call (as residual-ext); the CCDB objects (geometry, field, material, ITS cluster dictionary, GRPECS for the HBFs per TF)
-are those of `HBFUtils.startTime`. If the O2 built against lacks `DataFormatsGlobalTracking/V0WithClusters.h`, O2Align compiles its copy
-(`include/O2Align/V0WithClusters.h`) with a dictionary (CMake defines `O2ALIGN_OWN_V0WITHCLUSTERS`).
+are those of `HBFUtils.startTime`. If the O2 built against lacks `DataFormatsGlobalTracking/TrackV0Extended.h`, O2Align compiles its
+copy (`include/O2Align/TrackV0Extended.h`) with a dictionary (CMake defines `O2ALIGN_OWN_TRACKV0EXTENDED`).
+
+**MC input:** the geometry must be the simulation's (`o2sim_geometry-aligned.root`, in the O2DPG job's local CCDB as
+`GLO/Config/GeometryAligned`), e.g. via `ALICEO2_CCDB_LOCALCACHE` + `IGNORE_VALIDITYCHECK_OF_CCDB_LOCALCACHE=1`. With the data's aligned
+geometry from the CCDB the ITS points of a 2026 Pb-Pb MC are ~1 mm off and the K0s mass gets a charge-odd slope (see history.md).
 
 ## What is done per TF and per V0 (`AlignmentSpec::processV0Ext`)
 
@@ -46,7 +52,8 @@ are those of `HBFUtils.startTime`. If the O2 built against lacks `DataFormatsGlo
 
 `v0closure.root`, tree `v0leg`, one entry per prong: the stored track (`par`, `sig` at its x, α), the refit propagated there (`dpar` =
 refit − stored, `sigR`), the prepared detectors and the reason of a rejection (`why`), stored and used cluster counts, the momenta of the
-stored V0's prong at the decay vertex and of the refit propagated there (`pVtx`, `pVtxR`: the V0 mass), and the TPC part alone (`dparT`:
-TPC-only refit at the TPC track's time0 − the stored TPC track). Reproducing the stored track needs the reconstruction's settings: all
+stored V0's prong at the decay vertex and of the refit propagated there (`pVtx`, `pVtxR`: the V0 mass), the TPC part alone (`dparT`:
+TPC-only refit at the TPC track's time0 − the stored TPC track), the input format (`fmt`) and on MC input the truth (`mcPDG`, `mcP` of
+the prong at its production, `v0mcPDG`, `v0True`); `tf` is a running TF index over all input files. Reproducing the stored track needs the reconstruction's settings: all
 pad rows and pads, `ITSOverlapEdgeRows=0`, the production's `GPU_rec_tpc` error settings, `v0StoredPID=true`, the reconstruction's maps
 as `cosmicCorrMap` / `derivativeMap`, `--detectors ITS-TPC,TPC` (no TOF in the stored track's fit).

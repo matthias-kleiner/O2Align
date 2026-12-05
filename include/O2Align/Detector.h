@@ -79,7 +79,7 @@ class Detector
   /// prepared by the inner detectors). false: no usable point or the fit failed (resTrack unchanged).
   virtual bool prepareResidualTrack(const ResidualTrack& /*trk*/, Track& /*resTrack*/) { return false; }
   /// v0-ext counterpart of prepareTrack: append the points of this detector of the V0 prong (the raw clusters stored with it,
-  /// V0WithClusters.h), in the outward direction, and continue the KF fit of resTrack.track outward over them (the seed prepared by the
+  /// TrackV0Extended.h), in the outward direction, and continue the KF fit of resTrack.track outward over them (the seed prepared by the
   /// inner detectors). timeMUS: the time of the prong [mus since the TF start] (TPC transformation). false: no usable point or the fit
   /// failed (resTrack unchanged).
   virtual bool prepareV0Prong(const o2::dataformats::V0Prong& /*prong*/, float /*timeMUS*/, Track& /*resTrack*/) { return false; }
