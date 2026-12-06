@@ -1019,3 +1019,10 @@ Found in a code review of `ea32487`; each one checked on the laptop.
   `splitMSThreshold=2e-4;splitMSStepMinDX=1` 3.33 MeV. Open: mass pull width 1.34 in this MC, 1.84 in 568041 (chi2/ndf 1.84 there) => the errors, hence the
   weight of the V0s, are not right yet.
 - Regression: mode 0 writes a Mille file identical to the one before the change.
+- Errors of the two-prong fit vs MC truth (legs at the decay vertex, `v0fit` branches `leg`, `legErr`, `legMC`): pulls 1.4 (q/p) to 1.5 (angles), growing
+  to low pt: the logarithmic term of the Highland formula was evaluated per GBL step (x/X0 0.3-1 %: factor 0.78-0.83), it holds for the whole thickness;
+  the KF has none. `msLogX2X0=-1` (no logarithmic term) with the finer scattering points: K0s mass pull 1.33 -> 1.12, chi2/ndf 1.03. 568041: 1.84 -> 1.53, with
+  `clsErrScaleY/ZTPC=1.35` 1.37 (chi2/ndf 1.80 -> 1.03). The default is unchanged (0): the collision and cosmic records so far have the smaller scattering.
+- Closure with an injected map (`TPCMapParams.applyRes`, `applyScale=1`; tangential displacement ~ r^2 sin 2phi, 6 mm on A, -4 mm on C at r = 250 cm) and 8 smooth phi
+  modes as weighted groups of `o2-dev-mille-replay` (o2_macros `gsi/o2align_v0/readout/phiModes.py`): injected - control 2.99 of 3, -1.99 of -2 with the common
+  vertex, 2.97 and -1.98 with the mass, the other modes 0. With the replay's default outlier down-weighting a single pass gives 83 % (`-dw 0`, or iterate).

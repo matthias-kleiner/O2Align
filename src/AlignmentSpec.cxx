@@ -243,6 +243,17 @@ Eigen::Vector2d getScatteringPrecision(const TrackD& trk, double theta0)
   return {1. / (theta2 * (1. - snp * snp) * (1. + tgl2)), 1. / (theta2 * (1. + tgl2) * (1. + tgl2))};
 }
 
+/// multiple scattering angle of a step with the thickness x2x0, see Params::msLogX2X0
+float getMSAngle(const TrackD& trk, double x2x0, double logX2X0)
+{
+  const double mass = trk.getPID().getMass(), p = trk.getP();
+  if (logX2X0 == 0. || x2x0 <= 0.) {
+    return its::math_utils::MSangle(mass, p, x2x0);
+  }
+  const double logTerm = logX2X0 > 0. ? 1. + 0.038 * std::log(logX2X0) : 1.;
+  return static_cast<float>(0.0136 * std::sqrt(x2x0) * logTerm * std::hypot(mass, p) / (p * p));
+}
+
 /// reorder the ALICE (Y,Z,Snp,Tgl,Q/Pt) transport jacobian to the GBL (Q/Pt,Snp,Tgl,Y,Z) convention
 gbl::Matrix5d toGBLOrder(const gbl::Matrix5d& jacALICE)
 {
@@ -430,6 +441,9 @@ class AlignmentSpec final : public Task
     float x = 0.f;                     // |p+| - |p-| of the unconstrained fit [GeV]
     float dV[3] = {}, sV[3] = {};      // fitted - input decay vertex and its error [cm]
     FitInfo vertexFit{}, massFit{};    // common vertex only; with the mass measurement
+    float leg[6] = {}, legErr[6] = {}; // q/p, snp, tgl of the positive, then of the negative prong at the decay vertex (common vertex only), their errors
+    float legMC[6] = {};               // MC input: the truth of the same (momentum at the production of the prong)
+    float legAlpha[2] = {};            // tracking frames of these parameters
   };
   struct V0RefMassBand {
     int side = 0;
@@ -1827,6 +1841,10 @@ void AlignmentSpec::processV0Ext()
       fitTree->Branch("x", &frec.fit.x);
       fitTree->Branch("dV", frec.fit.dV, "dV[3]/F");
       fitTree->Branch("sV", frec.fit.sV, "sV[3]/F");
+      fitTree->Branch("leg", frec.fit.leg, "leg[6]/F");
+      fitTree->Branch("legErr", frec.fit.legErr, "legErr[6]/F");
+      fitTree->Branch("legMC", frec.fit.legMC, "legMC[6]/F");
+      fitTree->Branch("legAlpha", frec.fit.legAlpha, "legAlpha[2]/F");
       fitTree->Branch("chi2V", &frec.fit.vertexFit.chi2);
       fitTree->Branch("ndfV", &frec.fit.vertexFit.ndf);
       fitTree->Branch("chi2M", &frec.fit.massFit.chi2);
@@ -2236,6 +2254,20 @@ bool AlignmentSpec::buildGBLV0(const o2::dataformats::TrackV0Extended& v0, std::
     out.sV[k] = static_cast<float>(std::sqrt(std::max(0., extCov(k, k))));
   }
   out.x = static_cast<float>(1. / std::abs(states[0].qp + extPar[3]) - 1. / std::abs(states[1].qp + extPar[6]));
+  for (int i = 0; i < 2; ++i) {
+    out.legAlpha[i] = static_cast<float>(states[i].alpha);
+    for (int k = 0; k < 3; ++k) {
+      out.leg[3 * i + k] = static_cast<float>(states[i].par(k) + extPar[3 + 3 * i + k]);
+      out.legErr[3 * i + k] = static_cast<float>(std::sqrt(std::max(0., extCov(3 + 3 * i + k, 3 + 3 * i + k))));
+    }
+    if (const auto& prong = v0.prong(i); prong.mcPDG != 0) {
+      const double ca = std::cos(states[i].alpha), sa = std::sin(states[i].alpha);
+      const double pt = std::hypot(prong.mcP[0], prong.mcP[1]);
+      out.legMC[3 * i] = static_cast<float>((states[i].qp > 0. ? 1. : -1.) / std::hypot(pt, prong.mcP[2]));
+      out.legMC[3 * i + 1] = static_cast<float>((-prong.mcP[0] * sa + prong.mcP[1] * ca) / pt);
+      out.legMC[3 * i + 2] = static_cast<float>(prong.mcP[2] / pt);
+    }
+  }
   out.status = 2;
   if (!vertexOK) {
     return false;
@@ -3202,7 +3234,7 @@ bool AlignmentSpec::needsSplitScatterer(const TrackD& track, const FrameInfoExt&
   if (std::abs(rNext - rPrev) <= minDR) {
     return false;
   }
-  const float msErrTrial = its::math_utils::MSangle(trial.getPID().getMass(), trial.getP(), ltTrial.getX2X0());
+  const float msErrTrial = getMSAngle(trial, ltTrial.getX2X0(), mParams->msLogX2X0);
   if (msFull) {
     *msFull = msErrTrial;
   }
@@ -3404,7 +3436,7 @@ bool AlignmentSpec::fillGBLPoints(Track& resTrack, int ipStart, bool skipFirstMe
             }
           }
         }
-        msErrOut = its::math_utils::MSangle(wTrk.getPID().getMass(), wTrk.getP(), x2x0);
+        msErrOut = getMSAngle(wTrk, x2x0, mParams->msLogX2X0);
         jacGBL = toGBLOrder(jacALICE);
         if (useCurvQP()) {
           jacGBL = toCurvQP(jacGBL, trkFrom, wTrk);
