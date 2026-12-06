@@ -83,6 +83,7 @@ struct Options {
   long maxRec = -1;
   int pvSel = -1;                // -1: all records, 0: only those w/o vertex labels, 1: only those with
   double ptMin = -1, ptMax = -1; // record selection on the estimated pT of its tracks, off if ptMin < 0
+  double kinkScale = 1;          // factor on the errors of the multiple-scattering kinks (after the pT selection)
 };
 
 struct ParAcc {
@@ -465,6 +466,7 @@ class RecordProcessor
   bool readRecord(FILE* f);
   void estimateTrackPt(std::vector<double>& pts) const;
   bool passPtSelection() const;
+  void scaleKinks();
   void applySolution();
   bool fitLocals(double& chi2, int& ndf, double& dwFrac);
   void accumulatePressure(Accumulator& acc);
@@ -648,6 +650,20 @@ bool RecordProcessor::passPtSelection() const
     }
   }
   return true;
+}
+
+// errors of the multiple-scattering kinks (rows with a zero measurement and no global derivative) x Options::kinkScale
+void RecordProcessor::scaleKinks()
+{
+  if (mOpt.kinkScale == 1.) {
+    return;
+  }
+  for (size_t ir = 0; ir < mNRows; ir++) {
+    auto& r = mRows[ir];
+    if (r.meas == 0 && r.glo.empty()) {
+      r.sig *= mOpt.kinkScale;
+    }
+  }
 }
 
 void RecordProcessor::applySolution()
@@ -964,6 +980,7 @@ void RecordProcessor::processFile(const std::string& fn, Accumulator& acc)
       st.nPtSel++;
       continue;
     }
+    scaleKinks();
     bool hasPV = false;
     for (size_t ir = 0; ir < mNRows && !hasPV; ir++) {
       for (const auto& [lab, g] : mRows[ir].glo) {
@@ -1143,6 +1160,8 @@ Options parseArgs(int argc, char** argv)
         fprintf(stderr, "-pv takes no or only\n");
         exit(1);
       }
+    } else if (a == "-kinkscale") {
+      o.kinkScale = std::stod(next());
     } else if (a == "-pt") {
       const std::string v = next();
       const auto c = v.find(',');
@@ -1158,7 +1177,7 @@ Options parseArgs(int argc, char** argv)
   }
   if (o.tree.empty() || o.out.empty() || o.inputs.empty()) {
     fprintf(stderr, "usage: o2-dev-mille-replay -tree mp2tree.txt [-res millepede.res] [-con mp2con.txt] [-groups groups.txt] [-sel regex]\n"
-                    "       [-param mp2param.txt] [-meas] [-dw 4] [-dwcut 0.15] [-cut 1] [-maxloc 1500] [-maxrec N] [-pv no|only] [-pt min,max] [-j 8]\n"
+                    "       [-param mp2param.txt] [-meas] [-dw 4] [-dwcut 0.15] [-cut 1] [-maxloc 1500] [-maxrec N] [-pv no|only] [-pt min,max] [-kinkscale f] [-j 8]\n"
                     "       -o outPrefix file1.bin [file2.bin ...]\n");
     exit(1);
   }
