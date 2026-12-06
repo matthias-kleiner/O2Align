@@ -1026,3 +1026,7 @@ Found in a code review of `ea32487`; each one checked on the laptop.
 - Closure with an injected map (`TPCMapParams.applyRes`, `applyScale=1`; tangential displacement ~ r^2 sin 2phi, 6 mm on A, -4 mm on C at r = 250 cm) and 8 smooth phi
   modes as weighted groups of `o2-dev-mille-replay` (o2_macros `gsi/o2align_v0/readout/phiModes.py`): injected - control 2.99 of 3, -1.99 of -2 with the common
   vertex, 2.97 and -1.98 with the mass, the other modes 0. With the replay's default outlier down-weighting a single pass gives 83 % (`-dw 0`, or iterate).
+- `msLogWholePath`: one logarithmic term per trajectory, from the x/X0 between its first and last point (as gblfit; the open question "Highland per pad row" of the review of
+  2026-11-13). The scattering of the ITS + TPC part does not depend on the number of steps any more (fine / coarse steps 1.000, per step 0.987). 23 kHz MC, K0s mass pull:
+  per step 1.33, whole path 1.16, no logarithmic term 1.12; chi2/ndf 1.069 / 1.046 / 1.032. With a TOF point the path contains the TRD and TOF material (mean x/X0 0.48 over the V0
+  prongs), the factor is then 0.97. Default off, the records without it are byte-identical to before.

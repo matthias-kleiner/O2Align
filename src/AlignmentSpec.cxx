@@ -386,10 +386,15 @@ class AlignmentSpec final : public Task
     int ndfSum{0};           // sum of the ndf of the accepted fits
     int lastMSLost{0};       // trajectories whose step to the last point could not be split: its material is not accounted
     int msExtra{0};          // steps given the extra scattering of Params::msExtraX2X0
+    int nPathX2X0{0};        // Params::msLogWholePath: trajectories and the sum of their x/X0
+    double pathX2X0Sum{0};
     void print(const std::string& prefix) const
     {
       LOGP(info, "\t{} GBL SUMMARY: fitted {}, constr.failed {}, fit failed {}, chi2Ndf rej {}, prop.failed {} GBL Chi2/Ndf = {:.3f}, LostWeight = {:.3f}, last-step MS lost {}, MS-extra steps {}",
            prefix, fit, construct, fitFail, chi2Rej, failedProp, ndfSum ? chi2Sum / ndfSum : -1., lostWeightSum, lastMSLost, msExtra);
+      if (nPathX2X0) {
+        LOGP(info, "\t{} scattering with the logarithmic term of the whole path: mean x/X0 {:.4f} ({} trajectories)", prefix, pathX2X0Sum / nPathX2X0, nPathX2X0);
+      }
     }
   };
 
@@ -507,6 +512,8 @@ class AlignmentSpec final : public Task
   // lastPoint: the step to the last point of the trajectory, which cannot carry a scatterer: split whenever it crosses material, the mid
   // point in the pre-step frame or, if not reachable there, in the frame of `frame`; msFull (if not null) gets the scattering angle of
   // the whole step whenever it is computed. eLossSign: as Propagator signCorr.
+  // x/X0 crossed by the track from the ipStart slot (its state must be the one at this slot) to its last valid point
+  double getPathX2X0(const Track& resTrack, int ipStart, int eLossSign) const;
   bool needsSplitScatterer(const TrackD& track, const FrameInfoExt& frame, double& xMid, double& alphaMid, bool lastPoint = false, float* msFull = nullptr, int eLossSign = 0) const;
 
   // refit the primary vertex vtxOrig (reference ivref) with its contributors, each refitted with its
@@ -657,6 +664,7 @@ class AlignmentSpec final : public Task
   std::unique_ptr<o2::gpu::GPUParam> mV0ErrorParam; // v0-ext: the reconstruction's TPC cluster error parametrisation (full GPUParam + the TF's occupancy map)
   std::array<uint64_t, 6> mV0Count{};          // v0-ext: V0s read, V0s of the accepted types, legs tried, legs prepared, legs w/o accepted detector combination or failed fit, TFs w/o TPC map
   int mV0OccupancyWarn = 0;
+  double mMSLogX2X0 = 0.;                      // x/X0 in the logarithmic term of the scattering angle of the trajectory being filled (getMSAngle)
   std::vector<V0RefMassBand> mV0RefMasses;     // v0-ext: Params::v0RefMassFile
   std::array<uint64_t, 5> mV0FitCount{};       // v0-ext: V0s by V0Fit::status
   uint64_t mV0OuterDrops = 0;                  // v0-ext: inward refits repeated w/o the outermost TPC points beyond the failure
@@ -3217,6 +3225,33 @@ bool AlignmentSpec::getTransportJacobian(const TrackD& track, double xTo, double
   return true;
 }
 
+double AlignmentSpec::getPathX2X0(const Track& resTrack, int ipStart, int eLossSign) const
+{
+  auto prop = o2::base::PropagatorD::Instance();
+  TrackD trk = resTrack.track;
+  track::TrackLTIntegral lt;
+  lt.setTimeNotNeeded();
+  bool first = true, inverted = false;
+  for (int ip = ipStart; ip < static_cast<int>(resTrack.info.size()); ++ip) {
+    const auto& frame = resTrack.info[ip];
+    if (!frame.isValid()) {
+      continue;
+    }
+    if (first) { // the track is at this point
+      first = false;
+      continue;
+    }
+    if (resTrack.invertAt >= 0 && !inverted && ip >= resTrack.invertAt) {
+      trk.invert();
+      inverted = true;
+    }
+    if (!prop->propagateToAlphaX(trk, nullptr, frame.alpha, frame.x, false, mParams->maxSnp, mParams->maxStep, 1, static_cast<o2::base::PropagatorD::MatCorrType>(mParams->corrType), &lt, eLossSign)) {
+      break; // the steps of the trajectory will fail there too
+    }
+  }
+  return lt.getX2X0();
+}
+
 bool AlignmentSpec::needsSplitScatterer(const TrackD& track, const FrameInfoExt& frame, double& xMid, double& alphaMid, bool lastPoint, float* msFull, int eLossSign) const
 {
   // the last point: split whenever the step has a radial extent, a smaller gap than this is treated as no material
@@ -3234,7 +3269,7 @@ bool AlignmentSpec::needsSplitScatterer(const TrackD& track, const FrameInfoExt&
   if (std::abs(rNext - rPrev) <= minDR) {
     return false;
   }
-  const float msErrTrial = getMSAngle(trial, ltTrial.getX2X0(), mParams->msLogX2X0);
+  const float msErrTrial = getMSAngle(trial, ltTrial.getX2X0(), mMSLogX2X0);
   if (msFull) {
     *msFull = msErrTrial;
   }
@@ -3344,6 +3379,12 @@ bool AlignmentSpec::fillGBLPoints(Track& resTrack, int ipStart, bool skipFirstMe
   // sign of the energy-loss correction of the steps (Propagator signCorr): 0 = from the direction of x (outward = loss), for a track
   // from the vertex; a cosmic is followed in the time order of the muon (top leg first) through both parametrisations, every step a loss
   const int eLossSign = resTrack.invertAt >= 0 ? -1 : 0;
+  mMSLogX2X0 = mParams->msLogX2X0;
+  if (mParams->msLogWholePath) {
+    mMSLogX2X0 = std::max(1e-6, getPathX2X0(resTrack, ipStart, eLossSign));
+    ++gblStat.nPathX2X0;
+    gblStat.pathX2X0Sum += mMSLogX2X0;
+  }
   // the slot of the last GBL point: the step to it is split (its material on the mid point), the point itself carries no scatterer.
   // It is the last valid slot, or the 1st of the trailing valid slots at its position (further measurements on the same point),
   // except across the inversion of a cosmic, where the frames are never merged
@@ -3436,7 +3477,7 @@ bool AlignmentSpec::fillGBLPoints(Track& resTrack, int ipStart, bool skipFirstMe
             }
           }
         }
-        msErrOut = getMSAngle(wTrk, x2x0, mParams->msLogX2X0);
+        msErrOut = getMSAngle(wTrk, x2x0, mMSLogX2X0);
         jacGBL = toGBLOrder(jacALICE);
         if (useCurvQP()) {
           jacGBL = toCurvQP(jacGBL, trkFrom, wTrk);

@@ -170,6 +170,7 @@ struct Params : public o2::conf::ConfigurableParamHelper<Params> {
   // x/X0 in the logarithmic term of the Highland formula, 13.6 MeV / (beta p) sqrt(x/X0) (1 + 0.038 ln(x/X0)): it holds for the whole thickness crossed by
   // the track, evaluated per GBL step it makes the sum of the steps too small. 0: each step its own; > 0: this x/X0 for every step; < 0: no logarithmic term (as the KF)
   float msLogX2X0 = 0.f;
+  bool msLogWholePath = false; // the x/X0 from the first to the last point of the trajectory instead of msLogX2X0: one logarithmic term per track, independent of the number of steps
   // A step whose material would otherwise be lumped into a single thin scatterer at its far end is
   // instead split into two (one extra scatterer-only point at the radius midpoint) when both the
   // crossed material and the radial gap are large, e.g. the ITS-TPC transition: lumping biases the
