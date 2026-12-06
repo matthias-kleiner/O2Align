@@ -1005,3 +1005,17 @@ Found in a code review of `ea32487`; each one checked on the laptop.
   took the data's aligned geometry from the CCDB. With the MC's geometry: reco-like refit = stored (q/pt pull median 0.16σ), width
   3.18 MeV, b = −0.008 ± 0.071; fit mode (O2Align cuts / errors, π mass) 3.22 MeV, b = −0.017 ± 0.076, mass −0.73 MeV (pt scale −0.25 %);
   TPC-only refit 8.83 MeV, b error 0.22 (×2.9).
+
+## 2026-12-06: V0s as two-prong trajectories with the decay vertex and the mass (v0FitMode)
+
+- Why: the TPC maps of 568041 bend tracks by a sin 2phi curvature error that the TPC-only K0s and the primaries at pT 2-4 GeV see (TPC - ITS), but
+  the collision records do not correct (o2_macros `docs/correction_maps/V1_INVENTORY.md`, "THE TPC sin 2φ IS REAL"): most of them are soft and agree
+  with the ITS extrapolation. The K0s mass measures the curvature itself.
+- Common decay vertex (mode 1), 23 kHz no-distortion MC: 2653 of 2753 V0s fitted, chi2/ndf 1.07, b = +0.11 ± 0.11 MeV/GeV. The mass does not depend on
+  the reference state (`vtxMultiTrackRefCovScale` 1e-2 ... 1e6: 0.04 MeV).
+- Mass measurement (mode 2): the added chi2 equals the squared mass pull for every V0 (99 % within 1e-4). With m(PDG) as the reference it would pull the
+  charge-even offset of the MC (a = -0.44 MeV) too; with `v0RefMassFile` a = +0.01 ± 0.08, b unchanged.
+- The mass resolution was 3.58 MeV (reconstruction 3.1): the scattering of the ITS outer layers was lumped at the next hit. With
+  `splitMSThreshold=2e-4;splitMSStepMinDX=1` 3.33 MeV. Open: mass pull width 1.34 in this MC, 1.84 in 568041 (chi2/ndf 1.84 there) => the errors, hence the
+  weight of the V0s, are not right yet.
+- Regression: mode 0 writes a Mille file identical to the one before the change.

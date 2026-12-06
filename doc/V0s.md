@@ -46,7 +46,31 @@ geometry from the CCDB the ITS points of a 2026 Pb-Pb MC are ~1 mm off and the K
      the IFC / C12 systematic terms), then `clsErrScale*TPC` / `extraClsErr*TPC`.
    - TOF: the pad of the matched cluster's channel with pad errors. TRD: not used.
    The set of the contributing detectors must be one of `--detectors`.
-4. One single-track GBL trajectory per prong (no vertex), Mille records as for the collisions.
+4. `AlignParams.v0FitMode` (Mille records as for the collisions):
+   - 0 (default): one single-track GBL trajectory per prong, no vertex.
+   - 1: both prongs in one composed trajectory from their common decay vertex (`buildGBLV0`). The external parameters are the decay vertex (3)
+     and q/p, snp, tgl of each prong at it (2 x 3). No mean-vertex prior and no pointing to the primary vertex. The reference states start
+     exactly at the stored decay vertex; prongs whose innermost point is less than 1 mm outside of it are rejected.
+   - 2: as 1 + the mass of the V0 as one external measurement of these 9 parameters.
+   The V0 is dropped if its mass fitted without the mass measurement is more than `v0MassMaxPull` sigmas (GBL covariance) from the reference.
+
+## Reference mass (`v0FitMode=2`)
+
+The fitted mass has an offset that is even in the charges (material, momentum scale) and must not be pulled into the alignment. `v0RefMassFile`
+gives per band (side, |tgl|, phi of the V0) `a` and `c` of m(PDG) + a + c x^2, x = |p+| - |p-|, measured with the same fit in mode 1
+(o2_macros `gsi/o2align_v0/readout/v0RefMass.py` on the fit tree): the measurement then acts only on the part odd in the charges, the slope
+b x of a common shift of q/pt. The table belongs to the map and geometry it was measured with: redo it after each iteration. The error of
+the measurement is the error of the reference (at least `v0RefMassMinErr`); the mass resolution is in the GBL fit.
+
+## Fit tree (`AlignParams.v0FitTree`)
+
+`v0fit.root`, tree `v0fit`, one entry per V0 with both prongs prepared: `status` (0 no common vertex, 1 GBL points or fit failed, 2 chi2 cut,
+3 mass pull cut, 4 accepted), the mass without the mass measurement and its error, the reference, `x`, the shift of the decay vertex and its error,
+chi2 / ndf of the vertex fit (`chi2V`, `ndfV`) and with the mass measurement (`chi2M`, `ndfM`). For every V0 `chi2M - chi2V` = (mass - refMass)^2 /
+(massErr^2 + refMassErr^2).
+
+`splitMSThreshold` (default 5 mrad) is too coarse for V0s: their prongs have 2-3 mrad of scattering per ITS outer layer, which is then lumped at
+the next hit. `splitMSThreshold=2e-4;splitMSStepMinDX=1` improves the K0s mass resolution.
 
 ## Closure tree (`AlignParams.v0ClosureTree`)
 

@@ -61,6 +61,7 @@
 #include "DetectorsVertexing/PVertexer.h"
 #include "ReconstructionDataFormats/PrimaryVertex.h"
 #include "CommonConstants/MathConstants.h"
+#include "CommonConstants/PhysicsConstants.h"
 #include "ReconstructionDataFormats/VtxTrackIndex.h"
 #include "Steer/MCKinematicsReader.h"
 #include "CommonUtils/TreeStreamRedirector.h"
@@ -283,6 +284,69 @@ double toQ2PtCorrection(double dqp, double dtgl, double q2pt, double tgl)
   return (dqp - b * dtgl) / a;
 }
 
+/// Kinematics of a V0 prong at the decay vertex in the local parameters of the GBL fit (q/p, snp, tgl) in the tracking frame alpha
+struct V0LegState {
+  double qp = 0., snp = 0., tgl = 0., alpha = 0., mass = 0.;
+  V0LegState() = default;
+  V0LegState(const TrackD& trk, double alphaFrame) : qp(trk.getQ2Pt() / std::sqrt(1. + trk.getTgl() * trk.getTgl())), snp(trk.getSnp()), tgl(trk.getTgl()), alpha(alphaFrame), mass(trk.getPID().getMass()) {}
+  double& par(int k) { return k == 0 ? qp : (k == 1 ? snp : tgl); }
+  Eigen::Vector4d momentum() const // px, py, pz (lab), energy
+  {
+    const double p = 1. / std::abs(qp), pt = p / std::sqrt(1. + tgl * tgl), csp = std::sqrt((1. - snp) * (1. + snp));
+    const double ca = std::cos(alpha), sa = std::sin(alpha);
+    return {pt * (csp * ca - snp * sa), pt * (csp * sa + snp * ca), pt * tgl, std::hypot(p, mass)};
+  }
+};
+
+double v0Mass(const std::array<V0LegState, 2>& legs)
+{
+  const Eigen::Vector4d sum = legs[0].momentum() + legs[1].momentum();
+  return std::sqrt(std::max(0., sum[3] * sum[3] - sum.head<3>().squaredNorm()));
+}
+
+/// d(mass) / d(decay vertex, q/p, snp, tgl of prong 0, the same of prong 1); the mass does not depend on the position
+Eigen::RowVectorXd v0MassDerivatives(const std::array<V0LegState, 2>& legs)
+{
+  Eigen::RowVectorXd der = Eigen::RowVectorXd::Zero(9);
+  for (int i = 0; i < 2; ++i) {
+    for (int k = 0; k < 3; ++k) {
+      auto plus = legs, minus = legs;
+      const double h = k == 0 ? 1e-4 * std::abs(legs[i].qp) : 1e-5;
+      plus[i].par(k) += h;
+      minus[i].par(k) -= h;
+      der[3 + 3 * i + k] = (v0Mass(plus) - v0Mass(minus)) / (2. * h);
+    }
+  }
+  return der;
+}
+
+/// PDG mass [GeV] of the V0 hypothesis of the selection
+double v0PDGMass(const o2::dataformats::TrackV0Extended& v0)
+{
+  using V0T = o2::dataformats::TrackV0Extended;
+  switch (v0.selection & V0T::TypeBits) {
+    case V0T::K0:
+      return o2::constants::physics::MassK0Short;
+    case V0T::Lambda:
+    case V0T::AntiLambda:
+      return o2::constants::physics::MassLambda0;
+    default:
+      return 0.;
+  }
+}
+
+/// TPC side of a V0: 0 A, 1 C (all TPC clusters of both prongs), 2 both sides or no TPC clusters
+int v0TPCSide(const o2::dataformats::TrackV0Extended& v0)
+{
+  bool onSide[2] = {false, false};
+  for (int ip = 0; ip < 2; ++ip) {
+    for (const auto& cl : v0.prong(ip).clTPC) {
+      onSide[cl.sector < o2::constants::math::NSectors ? 0 : 1] = true;
+    }
+  }
+  return onSide[0] == onSide[1] ? 2 : (onSide[0] ? 0 : 1);
+}
+
 /// a residual track crossing the central electrode: TPC clusters not flagged by validateTrack in an A-side (0-17) and a C-side (18-35) sector
 bool crossesCentralElectrode(const ResidualTrack& trk)
 {
@@ -357,6 +421,26 @@ class AlignmentSpec final : public Task
   void processCosmicExt(); // cosmic TrackCosmicsExtended input
   void processV0Ext();     // v0-ext input: the prongs of the V0s with their raw clusters (--v0-full-infile)
   bool prepareV0Leg(const o2::dataformats::TrackV0Extended& v0, int ip, Track& resTrack, int* why = nullptr);
+
+  // v0-ext, v0FitMode > 0: result of the GBL fit of a V0 with both prongs from a common decay vertex
+  struct V0Fit {
+    int status = 0;                    // 0 no common vertex on both prongs, 1 GBL points or fit failed, 2 chi2 cut, 3 mass pull cut, 4 accepted
+    float mass = -1.f, massErr = -1.f; // unconstrained mass at the decay vertex and its error from the GBL covariance [GeV]
+    float refMass = -1.f, refMassErr = -1.f;
+    float x = 0.f;                     // |p+| - |p-| of the unconstrained fit [GeV]
+    float dV[3] = {}, sV[3] = {};      // fitted - input decay vertex and its error [cm]
+    FitInfo vertexFit{}, massFit{};    // common vertex only; with the mass measurement
+  };
+  struct V0RefMassBand {
+    int side = 0;
+    float tglMin = 0.f, tglMax = 0.f, phiMin = 0.f, phiMax = 360.f, a = 0.f, c = 0.f, err = 0.f;
+  };
+  void loadV0RefMasses();
+  // reference mass and its error [GeV] of a V0 with the prong momentum difference x; storedRef <= 0: none in the input
+  std::pair<double, double> getV0RefMass(double massPDG, int side, double tgl, double phi, double x, float storedRef, float storedErr) const;
+  // put the decay vertex in front of the points of the prong, the track state being moved to it
+  static bool addDecayVertexPoint(const o2::dataformats::VertexBase& vtx, double covScale, Track& leg);
+  bool buildGBLV0(const o2::dataformats::TrackV0Extended& v0, std::array<Track, 2>& legs, int side, float storedRef, float storedErr, std::vector<gbl::GblTrajectory>& gblTraj, V0Fit& out);
 
  private:
   void updateTimeDependentParams(ProcessingContext& pc);
@@ -559,6 +643,8 @@ class AlignmentSpec final : public Task
   std::unique_ptr<o2::gpu::GPUParam> mV0ErrorParam; // v0-ext: the reconstruction's TPC cluster error parametrisation (full GPUParam + the TF's occupancy map)
   std::array<uint64_t, 6> mV0Count{};          // v0-ext: V0s read, V0s of the accepted types, legs tried, legs prepared, legs w/o accepted detector combination or failed fit, TFs w/o TPC map
   int mV0OccupancyWarn = 0;
+  std::vector<V0RefMassBand> mV0RefMasses;     // v0-ext: Params::v0RefMassFile
+  std::array<uint64_t, 5> mV0FitCount{};       // v0-ext: V0s by V0Fit::status
   uint64_t mV0OuterDrops = 0;                  // v0-ext: inward refits repeated w/o the outermost TPC points beyond the failure
   static constexpr int V0MaxOuterDropRetries = 3; // ... at most so many times per prong,
   static constexpr int V0MaxOuterDropPoints = 10; // ... only if the failure is among the outermost so many points
@@ -1710,9 +1796,45 @@ void AlignmentSpec::processV0Ext()
   }
   auto* prop = o2::base::PropagatorD::Instance();
   const auto corrType = static_cast<o2::base::PropagatorD::MatCorrType>(par.corrType);
+  // fit tree (v0FitMode > 0): per V0 the GBL fit of both prongs from the common decay vertex
+  struct V0FitRecord {
+    int tf = 0, iv = 0, type = 0, side = 0, v0True = 0;
+    float r = 0.f, phi = 0.f, tgl = 0.f, pt = 0.f, massStored = 0.f;
+    V0Fit fit;
+  } frec;
+  std::unique_ptr<TFile> fitFile;
+  TTree* fitTree = nullptr; // owned by fitFile
+  if (par.v0FitMode > 0) {
+    loadV0RefMasses();
+    if (par.v0FitTree) {
+      fitFile.reset(TFile::Open(mNLanes > 1 ? fmt::format("v0fit_{}.root", mLane).c_str() : "v0fit.root", "recreate"));
+      fitTree = new TTree("v0fit", "v0-ext: GBL fit of both prongs of a V0 from their common decay vertex");
+      fitTree->Branch("tf", &frec.tf);
+      fitTree->Branch("iv", &frec.iv);
+      fitTree->Branch("type", &frec.type);     // TrackV0Extended::Selection type bit
+      fitTree->Branch("side", &frec.side);     // 0 A, 1 C: the TPC clusters of both prongs, 2 both sides
+      fitTree->Branch("v0True", &frec.v0True); // MC input: TrackV0Extended::isMCTrue
+      fitTree->Branch("r", &frec.r);
+      fitTree->Branch("phi", &frec.phi);
+      fitTree->Branch("tgl", &frec.tgl);
+      fitTree->Branch("pt", &frec.pt);
+      fitTree->Branch("massStored", &frec.massStored); // stored mass of the V0 as pi+ pi-
+      fitTree->Branch("status", &frec.fit.status);     // V0Fit
+      fitTree->Branch("mass", &frec.fit.mass);
+      fitTree->Branch("massErr", &frec.fit.massErr);
+      fitTree->Branch("refMass", &frec.fit.refMass);
+      fitTree->Branch("refMassErr", &frec.fit.refMassErr);
+      fitTree->Branch("x", &frec.fit.x);
+      fitTree->Branch("dV", frec.fit.dV, "dV[3]/F");
+      fitTree->Branch("sV", frec.fit.sV, "sV[3]/F");
+      fitTree->Branch("chi2V", &frec.fit.vertexFit.chi2);
+      fitTree->Branch("ndfV", &frec.fit.vertexFit.ndf);
+      fitTree->Branch("chi2M", &frec.fit.massFit.chi2);
+      fitTree->Branch("ndfM", &frec.fit.massFit.ndf);
+    }
+  }
   V0Reader reader;
   std::vector<gbl::GblTrajectory> gblTraj;
-  Track resTrack;
   for (const auto& file : files) {
     if (!reader.open(file)) {
       continue;
@@ -1764,7 +1886,10 @@ void AlignmentSpec::processV0Ext()
           continue;
         }
         ++mV0Count[1];
+        std::array<Track, 2> legs;
+        std::array<bool, 2> legOK{};
         for (int ip = 0; ip < 2; ++ip) {
+          auto& resTrack = legs[ip];
           ++mProcessingStats.nTrc;
           ++mV0Count[2];
           int why = 0;
@@ -1858,8 +1983,30 @@ void AlignmentSpec::processV0Ext()
             }
             closure->Fill();
           }
-          if (ok && buildGBLTrack(resTrack, 0, gblTraj)) { // no vertex: one trajectory per prong (the common vertex: step V5)
+          legOK[ip] = ok;
+          if (ok && par.v0FitMode == 0 && buildGBLTrack(resTrack, 0, gblTraj)) { // one trajectory per prong, no vertex
             ++mProcessingStats.nTrcNoPVAcc;
+          }
+        }
+        if (par.v0FitMode > 0 && legOK[0] && legOK[1]) {
+          const int side = v0TPCSide(v0);
+          V0Fit fit;
+          buildGBLV0(v0, legs, side, reader.getRefMass(iv), reader.getRefMassErr(iv), gblTraj, fit);
+          ++mV0FitCount[fit.status];
+          if (fitTree) {
+            frec = V0FitRecord{};
+            frec.tf = static_cast<int>(mProcessingStats.nTF) - 1;
+            frec.iv = static_cast<int>(iv);
+            frec.type = type;
+            frec.side = side;
+            frec.v0True = v0.isMCTrue() ? 1 : 0;
+            frec.r = v0.r;
+            frec.phi = v0.v0.getPhi();
+            frec.tgl = v0.v0.getTgl();
+            frec.pt = v0.v0.getPt();
+            frec.massStored = v0.massK0;
+            frec.fit = fit;
+            fitTree->Fill();
           }
         }
       }
@@ -1873,7 +2020,19 @@ void AlignmentSpec::processV0Ext()
   if (mTFNoScaler) {
     LOGP(info, "{} TFs without a TPC scaler object (derivative map on: skipped)", mTFNoScaler);
   }
-  mGBLStatSingle.print("Single-track");
+  if (par.v0FitMode > 0) {
+    LOGP(info, "v0-ext: V0s with both prongs prepared: {} accepted with the common decay vertex{}; lost: {} no common vertex, {} GBL points or fit failed, {} chi2, {} mass pull",
+         mV0FitCount[4], par.v0FitMode > 1 ? " and the mass measurement" : "", mV0FitCount[0], mV0FitCount[1], mV0FitCount[2], mV0FitCount[3]);
+    mGBLStatVertex.print("Two-prong V0");
+  } else {
+    mGBLStatSingle.print("Single-track");
+  }
+  if (fitFile) {
+    fitFile->cd();
+    fitTree->Write();
+    LOGP(info, "v0-ext: fit tree v0fit with {} V0s written to {}", fitTree->GetEntries(), fitFile->GetName());
+    fitFile->Close();
+  }
   if (closureFile) {
     closureFile->cd();
     closure->Write();
@@ -1954,6 +2113,161 @@ bool AlignmentSpec::prepareV0Leg(const o2::dataformats::TrackV0Extended& v0, int
     ++mV0OuterDrops;
   }
   resTrack.kfInnerPar = resTrack.track;
+  return true;
+}
+
+// Reference masses of the V0 bands, Params::v0RefMassFile
+void AlignmentSpec::loadV0RefMasses()
+{
+  mV0RefMasses.clear();
+  if (mParams->v0RefMassFile.empty()) {
+    return;
+  }
+  std::ifstream in(mParams->v0RefMassFile);
+  if (!in) {
+    LOGP(fatal, "v0-ext: cannot open the reference masses {}", mParams->v0RefMassFile);
+  }
+  for (std::string line; std::getline(in, line);) {
+    if (line.empty() || line[0] == '#') {
+      continue;
+    }
+    V0RefMassBand band;
+    std::istringstream tokens(line);
+    if (!(tokens >> band.side >> band.tglMin >> band.tglMax >> band.phiMin >> band.phiMax >> band.a >> band.c >> band.err)) {
+      LOGP(fatal, "v0-ext: bad line in {}: {}", mParams->v0RefMassFile, line);
+    }
+    mV0RefMasses.push_back(band);
+  }
+  LOGP(info, "v0-ext: {} bands of reference masses from {}", mV0RefMasses.size(), mParams->v0RefMassFile);
+}
+
+// The V0s outside of all bands of v0RefMassFile have no reference (first < 0)
+std::pair<double, double> AlignmentSpec::getV0RefMass(double massPDG, int side, double tgl, double phi, double x, float storedRef, float storedErr) const
+{
+  const double minErr = mParams->v0RefMassMinErr;
+  if (!mV0RefMasses.empty()) {
+    const double absTgl = std::abs(tgl);
+    o2::math_utils::bringTo02Pid(phi);
+    const double phiDeg = phi * o2::constants::math::Rad2Deg;
+    for (const auto& band : mV0RefMasses) {
+      if (band.side == side && absTgl >= band.tglMin && absTgl < band.tglMax && phiDeg >= band.phiMin && phiDeg < band.phiMax) {
+        return {massPDG + 1e-3 * (band.a + band.c * x * x), std::max(minErr, 1e-3 * band.err)};
+      }
+    }
+    return {-1., -1.};
+  }
+  if (storedRef > 0.f) {
+    return {storedRef, std::max<double>(minErr, storedErr)};
+  }
+  return {massPDG, minErr};
+}
+
+// Insert the decay vertex in front of the points of the prong and move the track state to it. The reference state is put exactly on
+// the vertex: the position corrections of the composed trajectory are counted from the same point for both prongs.
+bool AlignmentSpec::addDecayVertexPoint(const o2::dataformats::VertexBase& vtx, double covScale, Track& leg)
+{
+  const double xFirst = leg.info.front().x, alphaFirst = leg.info.front().alpha;
+  leg.info.insert(leg.info.begin(), FrameInfoExt{});
+  if (!leg.updateWithVertex(vtx, covScale)) {
+    return false;
+  }
+  const double xVtx = vtx.getX() * std::cos(alphaFirst) + vtx.getY() * std::sin(alphaFirst); // in the frame of the innermost point
+  constexpr double MinGap = 0.1;                                                           // [cm]
+  if (xVtx > xFirst - MinGap) {
+    return false;
+  }
+  leg.track.setY(leg.info.front().cluster.getY());
+  leg.track.setZ(leg.info.front().cluster.getZ());
+  return true;
+}
+
+// GBL fit of the two prongs of a V0 as one composed trajectory with the kinematic constraint: the external parameters are the decay
+// vertex (3) and q/p, snp, tgl of each prong at it (2 x 3). With v0FitMode = 2 the mass of the V0 is an external measurement of these 9
+// parameters, its residual being the reference mass minus the mass of the reference states. The V0s are selected by the pull of the
+// mass fitted without this measurement.
+bool AlignmentSpec::buildGBLV0(const o2::dataformats::TrackV0Extended& v0, std::array<Track, 2>& legs, int side, float storedRef, float storedErr, std::vector<gbl::GblTrajectory>& gblTraj, V0Fit& out)
+{
+  constexpr int NExt = 9;
+  constexpr double SigmaVtx = 0.01; // [cm] error of the input vertex, scaled by vtxMultiTrackRefCovScale in the update of the references
+  if (mFieldOFF) {
+    return false;
+  }
+  const auto pos = v0.v0.getXYZGlo();
+  o2::dataformats::VertexBase vtx;
+  vtx.setXYZ(pos.X(), pos.Y(), pos.Z());
+  vtx.setCov(SigmaVtx * SigmaVtx, 0.f, SigmaVtx * SigmaVtx, 0.f, 0.f, SigmaVtx * SigmaVtx);
+  std::vector<std::pair<std::vector<gbl::GblPoint>, Eigen::MatrixXd>> pointsAndTrans;
+  std::array<std::vector<Volume*>, 2> volumes;
+  std::array<V0LegState, 2> states;
+  for (int i = 0; i < 2; ++i) {
+    if (!addDecayVertexPoint(vtx, mParams->vtxMultiTrackRefCovScale, legs[i])) {
+      return false;
+    }
+  }
+  out.status = 1;
+  for (int i = 0; i < 2; ++i) {
+    std::vector<gbl::GblPoint> points;
+    if (!fillGBLPoints(legs[i], 0, true, points, volumes[i], mGBLStatVertex) || points.size() < 3) {
+      return false;
+    }
+    Eigen::MatrixXd trans = Eigen::MatrixXd::Zero(5, NExt); // local parameters of the vertex point: q/p, snp, tgl, Y, Z
+    trans.block(0, 3 + 3 * i, 3, 3).setIdentity();
+    trans.block(3, 0, 2, 3) = computeVertexTransformation(legs[i]);
+    pointsAndTrans.emplace_back(std::move(points), std::move(trans));
+    states[i] = V0LegState(legs[i].track, legs[i].info.front().alpha);
+  }
+  const double massRefStates = v0Mass(states);
+  const Eigen::RowVectorXd massDer = v0MassDerivatives(states);
+
+  // common vertex only
+  std::vector<gbl::GblTrajectory> vertexTraj;
+  gbl::GblTrajectory traj(pointsAndTrans);
+  bool fitDone = false;
+  const bool vertexOK = fitGBLTrajectory(traj, -1.f, vertexTraj, out.vertexFit, mGBLStatVertex, &fitDone);
+  Eigen::VectorXd extPar(NExt);
+  Eigen::MatrixXd extCov(NExt, NExt);
+  if (!fitDone || traj.getExtResults(extPar, extCov)) {
+    return false;
+  }
+  out.mass = static_cast<float>(massRefStates + massDer.dot(extPar));
+  out.massErr = static_cast<float>(std::sqrt(std::max(0., (massDer * extCov * massDer.transpose())(0, 0))));
+  for (int k = 0; k < 3; ++k) {
+    out.dV[k] = static_cast<float>(extPar[k]);
+    out.sV[k] = static_cast<float>(std::sqrt(std::max(0., extCov(k, k))));
+  }
+  out.x = static_cast<float>(1. / std::abs(states[0].qp + extPar[3]) - 1. / std::abs(states[1].qp + extPar[6]));
+  out.status = 2;
+  if (!vertexOK) {
+    return false;
+  }
+  const auto [refMass, refMassErr] = getV0RefMass(v0PDGMass(v0), side, v0.v0.getTgl(), v0.v0.getPhi(), out.x, storedRef, storedErr);
+  out.refMass = static_cast<float>(refMass);
+  out.refMassErr = static_cast<float>(refMassErr);
+  out.status = 3;
+  if (refMass < 0. || std::abs(out.mass - refMass) > mParams->v0MassMaxPull * std::hypot(out.massErr, refMassErr)) {
+    return false;
+  }
+
+  if (mParams->v0FitMode > 1) {
+    const Eigen::MatrixXd extDer = massDer;
+    const Eigen::VectorXd extMeas = Eigen::VectorXd::Constant(1, refMass - massRefStates);
+    const Eigen::VectorXd extPrec = Eigen::VectorXd::Constant(1, 1. / (refMassErr * refMassErr));
+    gbl::GblTrajectory massTraj(pointsAndTrans, extDer, extMeas, extPrec);
+    if (!fitGBLTrajectory(massTraj, -1.f, gblTraj, out.massFit, mGBLStatVertex)) {
+      out.status = 2;
+      return false;
+    }
+  } else {
+    gblTraj.insert(gblTraj.end(), vertexTraj.begin(), vertexTraj.end());
+  }
+  out.status = 4;
+  for (int i = 0; i < 2; ++i) {
+    legs[i].gblFit = out.vertexFit;
+    countDetectorPoints(mProcessingStats, legs[i]);
+    for (auto* volume : volumes[i]) {
+      volume->incDataCounter();
+    }
+  }
   return true;
 }
 

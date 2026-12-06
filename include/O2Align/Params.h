@@ -110,6 +110,13 @@ struct Params : public o2::conf::ConfigurableParamHelper<Params> {
   int v0MaxTF = -1;                // max TFs processed per file (< 0: all)
   bool v0ClosureTree = false;      // write the tree "v0leg" (one entry per prong: the KF refit vs the stored reconstruction track) to v0closure.root
   bool v0StoredPID = false;        // mass of a prong in the material corrections: the stored track's PID (the reconstruction's TPC dE/dx hypothesis; closure test) instead of the decay species (pi for K0s)
+  int v0FitMode = 0;               // GBL trajectories of a V0: 0 one per prong, 1 both prongs with their common decay vertex, 2 as 1 + the mass of the V0 as external measurement
+  std::string v0RefMassFile = "";  // mode 2: reference mass per band, lines "side(0 A, 1 C) tglMin tglMax phiMin phiMax a c err" (|tgl|, phi of the V0 in degrees 0-360, MeV, MeV/GeV^2,
+                                   // MeV): m(PDG) + a + c (|p+| - |p-|)^2, i.e. only the part of the mass which is odd in the charges is constrained; empty: the masses
+                                   // stored with the V0s, if any, else m(PDG)
+  float v0RefMassMinErr = 0.0002f; // [GeV] lower limit of the error of the reference mass (the resolution of the V0 mass is in the GBL fit, not here)
+  float v0MassMaxPull = 4.f;       // modes 1, 2: V0s whose unconstrained mass is further from the reference than this many sigmas (GBL covariance) are dropped
+  bool v0FitTree = false;          // modes 1, 2: write the tree "v0fit" (one entry per V0: unconstrained mass and its error, decay vertex, chi2) to v0fit.root
 
   bool writeLocalAlignParams = true; // create output AlignParams in local convention.
 
