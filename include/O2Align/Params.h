@@ -167,6 +167,9 @@ struct Params : public o2::conf::ConfigurableParamHelper<Params> {
   float meanPtB0Cosm = 4.f; // impose this pT on cosmic tracks for B=0 (ignore if <=0)
   float maxChi2Ndf = 15;    // maximum Chi2/Ndf allowed for GBL fit
   float minMS = 1e-6f;      //  minimum scattering to account for
+  // test (12-07, pede time vs number of scatterers): a point gets a scatterer only once the x/X0 crossed since the previous scatterer
+  // reaches this value; until then the material is carried on to the next point (TPC pad rows ~3e-5 each: 3e-4 groups ~10 rows). 0 = off
+  float minScatX2X0 = 0.f;
   // x/X0 in the logarithmic term of the Highland formula, 13.6 MeV / (beta p) sqrt(x/X0) (1 + 0.038 ln(x/X0)): it holds for the whole thickness crossed by
   // the track, evaluated per GBL step it makes the sum of the steps too small. 0: each step its own; > 0: this x/X0 for every step; < 0: no logarithmic term (as the KF)
   float msLogX2X0 = 0.f;

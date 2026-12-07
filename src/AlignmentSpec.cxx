@@ -386,12 +386,13 @@ class AlignmentSpec final : public Task
     int ndfSum{0};           // sum of the ndf of the accepted fits
     int lastMSLost{0};       // trajectories whose step to the last point could not be split: its material is not accounted
     int msExtra{0};          // steps given the extra scattering of Params::msExtraX2X0
+    int msGrouped{0};        // points whose scatterer was carried on to a later point (Params::minScatX2X0)
     int nPathX2X0{0};        // Params::msLogWholePath: trajectories and the sum of their x/X0
     double pathX2X0Sum{0};
     void print(const std::string& prefix) const
     {
-      LOGP(info, "\t{} GBL SUMMARY: fitted {}, constr.failed {}, fit failed {}, chi2Ndf rej {}, prop.failed {} GBL Chi2/Ndf = {:.3f}, LostWeight = {:.3f}, last-step MS lost {}, MS-extra steps {}",
-           prefix, fit, construct, fitFail, chi2Rej, failedProp, ndfSum ? chi2Sum / ndfSum : -1., lostWeightSum, lastMSLost, msExtra);
+      LOGP(info, "\t{} GBL SUMMARY: fitted {}, constr.failed {}, fit failed {}, chi2Ndf rej {}, prop.failed {} GBL Chi2/Ndf = {:.3f}, LostWeight = {:.3f}, last-step MS lost {}, MS-extra steps {}, MS carried on {}",
+           prefix, fit, construct, fitFail, chi2Rej, failedProp, ndfSum ? chi2Sum / ndfSum : -1., lostWeightSum, lastMSLost, msExtra, msGrouped);
       if (nPathX2X0) {
         LOGP(info, "\t{} scattering with the logarithmic term of the whole path: mean x/X0 {:.4f} ({} trajectories)", prefix, pathX2X0Sum / nPathX2X0, nPathX2X0);
       }
@@ -3430,6 +3431,7 @@ bool AlignmentSpec::fillGBLPoints(Track& resTrack, int ipStart, bool skipFirstMe
     }
     gbl::Matrix5d err = gbl::Matrix5d::Identity(), jacALICE = gbl::Matrix5d::Identity(), jacGBL = gbl::Matrix5d::Identity();
     float msErr = 0.f;
+    double msX2X0 = 0.; // x/X0 of the scatterer of this point: the material since the previous scatterer (Params::minScatX2X0)
     // a cosmic changes the direction of the parametrisation at the step from its top to its bottom leg
     const bool invertHere = !points.empty() && resTrack.invertAt >= 0 && !inverted && ip >= resTrack.invertAt;
     // A frame at the position of the previous point is a further measurement on that point: a zero step has no transport jacobian
@@ -3478,6 +3480,7 @@ bool AlignmentSpec::fillGBLPoints(Track& resTrack, int ipStart, bool skipFirstMe
           }
         }
         msErrOut = getMSAngle(wTrk, x2x0, mMSLogX2X0);
+        msX2X0 = x2x0;
         jacGBL = toGBLOrder(jacALICE);
         if (useCurvQP()) {
           jacGBL = toCurvQP(jacGBL, trkFrom, wTrk);
@@ -3625,7 +3628,11 @@ bool AlignmentSpec::fillGBLPoints(Track& resTrack, int ipStart, bool skipFirstMe
       meas.phi = wTrk.getPhi();
       o2::math_utils::bringTo02Pid(meas.phi);
     }
-    const bool hasScatterer = !samePoint && msErr > mParams->minMS && ip < ipLast;
+    const bool msGroup = mParams->minScatX2X0 > 0.f && msX2X0 < mParams->minScatX2X0; // carried on to a later point
+    const bool hasScatterer = !samePoint && msErr > mParams->minMS && ip < ipLast && !msGroup;
+    if (msGroup && !samePoint && msErr > mParams->minMS && ip < ipLast) {
+      ++gblStat.msGrouped;
+    }
     if (hasScatterer) {
       // the material crossed since the previous point is lumped into a thin scatterer at this one
       point.addScatterer(Eigen::Vector2d::Zero(), getScatteringPrecision(wTrk, msErr));
