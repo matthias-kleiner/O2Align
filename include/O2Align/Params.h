@@ -104,6 +104,12 @@ struct Params : public o2::conf::ConfigurableParamHelper<Params> {
   float meanPtB0Cosm = 4.f; // impose this pT on cosmic tracks for B=0 (ignore if <=0)
   float maxChi2Ndf = 15;    // maximum Chi2/Ndf allowed for GBL fit
   float minMS = 1e-6f;      //  minimum scattering to account for
+  // x/X0 in the logarithmic term of the Highland formula, 13.6 MeV / (beta p) sqrt(x/X0) (1 + 0.038 ln(x/X0)). The formula holds for the whole
+  // thickness crossed (PDG Sec. 34.3; Lynch & Dahl, NIM B58 (1991) 6, Sec. 8): evaluated per GBL point with the x/X0 since the previous point, the sum
+  // of the scatterers depends on how many there are and is too small for many thin ones (a TPC pad row, x/X0 ~3e-5: log factor 0.6 instead of ~0.9).
+  // msLogX2X0: 0 = each scatterer its own x/X0 (as before); > 0 = this x/X0 for every scatterer; < 0 = no logarithmic term (as the O2 Kalman filter)
+  float msLogX2X0 = 0.f;
+  bool msLogWholePath = false; // instead of msLogX2X0: the x/X0 from the first to the last point of the trajectory, one logarithmic term per track
   // A step whose material would otherwise be lumped into a single thin scatterer at its far end is
   // instead split into two (one extra scatterer-only point at the radius midpoint) when both the
   // crossed material and the radial gap are large, e.g. the ITS-TPC transition: lumping biases the
