@@ -25,6 +25,7 @@
 #include "Framework/Logger.h"
 #include "MathUtils/Utils.h"
 #include "O2Align/AlignmentTypes.h"
+#include "O2Align/G4Eloss.h"
 #include "O2Align/DetectorTRD.h"
 #include "O2Align/Params.h"
 #include "DataFormatsGlobalTracking/TrackCosmicsExtended.h"
@@ -217,7 +218,7 @@ bool DetectorTRD::prepareTrack(o2::globaltracking::RecoContainer* recoData, cons
       resTrack.info.resize(nPointsIni);
       return false;
     }
-    if (!prop->propagateToAlphaX(trkParam, refLin, alpSens, traXYZ[0], false, params.maxSnp, params.maxStep, 1, static_cast<o2::base::PropagatorD::MatCorrType>(params.corrType))) {
+    if (!propagateToAlphaXMat(trkParam, refLin, alpSens, traXYZ[0], false, params.maxSnp, params.maxStep, 1, static_cast<o2::base::PropagatorD::MatCorrType>(params.corrType))) {
       resTrack.info.resize(nPointsIni);
       return false;
     }

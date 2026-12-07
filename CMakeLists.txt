@@ -54,6 +54,7 @@ add_library(O2Align SHARED
             src/SensorTOF.cxx
             src/MisalignmentUtils.cxx # tmp?
             src/AlignmentTypes.cxx
+            src/G4Eloss.cxx
             src/TimeSlotsSet.cxx
             src/WeakModes.cxx
             src/ProcessingStats.cxx

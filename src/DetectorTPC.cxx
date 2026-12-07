@@ -31,6 +31,7 @@
 #include "Framework/Logger.h"
 #include "MathUtils/Utils.h"
 #include "O2Align/AlignmentTypes.h"
+#include "O2Align/G4Eloss.h"
 #include "O2Align/ClusterBiasCorrection.h"
 #include "O2Align/ResidualReader.h"
 #include "O2Align/DetectorTPC.h"
@@ -298,7 +299,7 @@ bool DetectorTPC::prepareTrack(o2::globaltracking::RecoContainer* recoData, cons
   int npntCut = params.minTPCClusters;
   const int npoints = forEachSuperCluster(nextCluster, params.maxTPCRowsCombined, npntCut, [&](const SuperCluster& sc) {
     const auto pnt3D = sc.position();
-    if (!prop->propagateToAlphaX(trkParam, refLin, sc.alpha(), pnt3D[0], false, params.maxSnp, params.maxStep, 1, static_cast<o2::base::PropagatorD::MatCorrType>(params.corrType))) {
+    if (!propagateToAlphaXMat(trkParam, refLin, sc.alpha(), pnt3D[0], false, params.maxSnp, params.maxStep, 1, static_cast<o2::base::PropagatorD::MatCorrType>(params.corrType))) {
       return false;
     }
     const auto cov = superClusterCov(*mTPCParam, sc, pnt3D[2], trkParam.getSnp(), trkParam.getTgl());
@@ -397,7 +398,7 @@ bool DetectorTPC::prepareResidualTrack(const ResidualTrack& trk, Track& resTrack
         // the prediction = this fit's current state (outward KF, updated with the ITS and the TPC superclusters accepted so far: the ones
         // decided before it, the clusters dropped by the tables never enter) propagated to the cluster with the fit's material correction
         o2::track::TrackParCovD pred = trkParam;
-        const bool predOK = prop->propagateToAlphaX(pred, nullptr, o2::math_utils::detail::sector2Angle<double>(c.sector % (o2::tpc::constants::MAXSECTOR / 2)),
+        const bool predOK = propagateToAlphaXMat(pred, nullptr, o2::math_utils::detail::sector2Angle<double>(c.sector % (o2::tpc::constants::MAXSECTOR / 2)),
                                                     sel.x, false, params.maxSnp, params.maxStep, 1, static_cast<o2::base::PropagatorD::MatCorrType>(params.corrType));
         if (!predOK) { // no prediction: the measured cuts, no table
           ++mClusterBiasCount[2];
@@ -420,7 +421,7 @@ bool DetectorTPC::prepareResidualTrack(const ResidualTrack& trk, Track& resTrack
   int npntCut = params.minTPCClusters;
   const int npoints = forEachSuperCluster(nextCluster, params.maxTPCRowsCombined, npntCut, [&](const SuperCluster& sc) {
     const auto pnt3D = sc.position();
-    if (!prop->propagateToAlphaX(trkParam, refLin, sc.alpha(), pnt3D[0], false, params.maxSnp, params.maxStep, 1, static_cast<o2::base::PropagatorD::MatCorrType>(params.corrType))) {
+    if (!propagateToAlphaXMat(trkParam, refLin, sc.alpha(), pnt3D[0], false, params.maxSnp, params.maxStep, 1, static_cast<o2::base::PropagatorD::MatCorrType>(params.corrType))) {
       return false;
     }
     const auto cov = superClusterCov(*mTPCParam, sc, pnt3D[2], trkParam.getSnp(), trkParam.getTgl());
@@ -711,7 +712,7 @@ bool DetectorTPC::prepareV0Prong(const o2::dataformats::V0Prong& prong, float ti
   for (size_t i = 0; i < rows.size(); ++i) {
     const auto& sc = rows[i];
     const auto pnt3D = sc.position();
-    if (!prop->propagateToAlphaX(trkParam, nullptr, sc.alpha(), pnt3D[0], false, params.maxSnp, params.maxStep, 1, static_cast<o2::base::PropagatorD::MatCorrType>(params.corrType))) {
+    if (!propagateToAlphaXMat(trkParam, nullptr, sc.alpha(), pnt3D[0], false, params.maxSnp, params.maxStep, 1, static_cast<o2::base::PropagatorD::MatCorrType>(params.corrType))) {
       break;
     }
     float err2Y = 0.f, err2Z = 0.f;

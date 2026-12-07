@@ -94,6 +94,9 @@ struct Params : public o2::conf::ConfigurableParamHelper<Params> {
   // lines "<sector> <first ms> <last ms> [<phiLo> <phiHi>]", the format of staticMapCreatorCPM.C vetoSectorFile (short ITS outer-barrel stave
   // dropouts, buildVeto.py) + whole-sector cells of long ITS outages; empty: off
   std::string residualVetoFile = "";
+  // GEANT4 dE/dx tables per material (g4EmCalculatorCheck.root): the energy loss of every propagation with material from them instead of O2's
+  // silicon Bethe-Bloch (O2Align/G4Eloss.h); the multiple scattering keeps the material budget of corrType. Empty = off
+  std::string g4DedxFile = "";
   float residualITSSigma = 0.0005f;  // [cm] ITS cluster error (y and z) before extraClsErrY/ZITS: the files carry no cluster topology
   float residualVertexSigmaXY = 0.f; // [cm] transverse error of the primary vertex point (<= 0: no vertex point; the files carry no covariance)
   float residualVertexSigmaZ = 0.f;  // [cm] its z error (<= 0: residualVertexSigmaXY)

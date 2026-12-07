@@ -1030,3 +1030,15 @@ Found in a code review of `ea32487`; each one checked on the laptop.
   2026-11-13). The scattering of the ITS + TPC part does not depend on the number of steps any more (fine / coarse steps 1.000, per step 0.987). 23 kHz MC, K0s mass pull:
   per step 1.33, whole path 1.16, no logarithmic term 1.12; chi2/ndf 1.069 / 1.046 / 1.032. With a TOF point the path contains the TRD and TOF material (mean x/X0 0.48 over the V0
   prongs), the factor is then 0.97. Default off, the records without it are byte-identical to before.
+
+## 2026-12-07: energy loss from GEANT4 dE/dx tables per material (`g4DedxFile`)
+
+- Seen (MapCreation truthPropagationCheck / GHF and gblfit, Aug–Nov 2026, on MC truth): O2's silicon Bethe-Bloch on the material LUT is
+  2–6.5 % off in the real materials (ITS exit → TPC entrance −6.2 %), the GEANT4 dE/dx tables per material are within 0.997–1.002. The gblfit
+  DCA test uses the tables since 2026-11-28 (no-distortion MC: DCA y and TPC − ITS q/pt sharper); the map chain (fine pass, this Mille) still
+  used the silicon Bethe-Bloch.
+- Changed: `AlignParams.g4DedxFile` (empty = off, as before). With it, every propagation with material (`propagateToAlphaXMat`, O2Align/G4Eloss.h:
+  the GBL steps and their jacobians, the detector refits, the path x/X0) takes the energy loss from the tables on the TGeo segments of each
+  sub-step (port of gblfit model/G4ElossTable), applied as O2's correctForMaterial does (on the reference track, the momentum scaled for track
+  and reference, the energy-loss fluctuation added); the multiple scattering keeps the budget of `corrType`. A material without a curve falls back
+  to the silicon Bethe-Bloch; the GBL summary prints both counts.

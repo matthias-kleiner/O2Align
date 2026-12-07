@@ -28,6 +28,7 @@
 #include "ITStracking/IOUtils.h"
 #include "MathUtils/Utils.h"
 #include "O2Align/ResidualReader.h"
+#include "O2Align/G4Eloss.h"
 #include "O2Align/DetectorITS.h"
 #include "O2Align/V0Input.h"
 #include "O2Align/CosmicsITSClean.h"
@@ -391,7 +392,7 @@ bool DetectorITS::prepareTrack(o2::globaltracking::RecoContainer* recoData, cons
       if (!frameArr[i]) {
         continue;
       }
-      if (!prop->propagateToAlphaX(trFitOut, refLinOut, frameArr[i]->alpha, frameArr[i]->x, false, params.maxSnp, params.maxStep, 1, static_cast<o2::base::PropagatorD::MatCorrType>(params.corrType))) {
+      if (!propagateToAlphaXMat(trFitOut, refLinOut, frameArr[i]->alpha, frameArr[i]->x, false, params.maxSnp, params.maxStep, 1, static_cast<o2::base::PropagatorD::MatCorrType>(params.corrType))) {
         return false;
       }
       trkOutAt[i] = trFitOut;
@@ -412,7 +413,7 @@ bool DetectorITS::prepareTrack(o2::globaltracking::RecoContainer* recoData, cons
       if (!frameArr[i]) {
         continue;
       }
-      if (!prop->propagateToAlphaX(trFitInw, refLinInw, frameArr[i]->alpha, frameArr[i]->x, false, params.maxSnp, params.maxStep, 1, static_cast<o2::base::PropagatorD::MatCorrType>(params.corrType))) {
+      if (!propagateToAlphaXMat(trFitInw, refLinInw, frameArr[i]->alpha, frameArr[i]->x, false, params.maxSnp, params.maxStep, 1, static_cast<o2::base::PropagatorD::MatCorrType>(params.corrType))) {
         return false;
       }
       if (hasTrkOutAt[i] && frameArr[i]->cluster.getCount()) {

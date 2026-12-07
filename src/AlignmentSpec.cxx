@@ -79,6 +79,7 @@
 #include "TPCFastTransformPOD.h"
 #include "DataFormatsParameters/GRPECSObject.h"
 #include "O2Align/V0Input.h"
+#include "O2Align/G4Eloss.h"
 #include "TPCReconstruction/TPCFastTransformHelperO2.h"
 #include "GPUO2ExternalUser.h"
 #include "GPUO2InterfaceUtils.h"
@@ -850,6 +851,10 @@ void AlignmentSpec::processCosmicExt()
     LOGP(info, "Cosmics: {} TFs without a TPC scaler object (derivative map on: skipped)", mTFNoScaler);
   }
   mGBLStatSingle.print("Single-track");
+  if (G4ElossTable::instance()) {
+    const auto g4c = g4ElossCounts();
+    LOGP(info, "G4 energy loss: {} propagation segments from the tables, {} with O2's silicon Bethe-Bloch (a material without a curve)", g4c[1], g4c[0]);
+  }
   writeMilleRecords(gblTraj);
 }
 
@@ -1972,7 +1977,7 @@ void AlignmentSpec::processV0Ext()
               rec.chi2 = resTrack.kfFit.chi2;
               rec.ndf = 2 * (rec.nITS + rec.nTPC + rec.nTOF) - 5;
               auto atStored = resTrack.track;
-              if (prop->propagateToAlphaX(atStored, nullptr, prong.track.getAlpha(), prong.track.getX(), false, par.maxSnp, par.maxStep, 1, corrType)) {
+              if (propagateToAlphaXMat(atStored, nullptr, prong.track.getAlpha(), prong.track.getX(), false, par.maxSnp, par.maxStep, 1, corrType)) {
                 rec.status = 2;
                 for (int k = 0; k < 5; ++k) {
                   rec.dpar[k] = static_cast<float>(atStored.getParam(k) - prong.track.getParam(k));
@@ -1980,7 +1985,7 @@ void AlignmentSpec::processV0Ext()
                 }
               }
               auto atVtx = resTrack.track;
-              if (rec.status == 2 && prop->propagateToAlphaX(atVtx, nullptr, v0.v0.getProng(ip).getAlpha(), v0.v0.getProng(ip).getX(), false, par.maxSnp, par.maxStep, 1, corrType)) {
+              if (rec.status == 2 && propagateToAlphaXMat(atVtx, nullptr, v0.v0.getProng(ip).getAlpha(), v0.v0.getProng(ip).getX(), false, par.maxSnp, par.maxStep, 1, corrType)) {
                 rec.status = 3;
                 std::array<double, 3> p{};
                 atVtx.getPxPyPzGlo(p);
@@ -1999,7 +2004,7 @@ void AlignmentSpec::processV0Ext()
               if (mTPC->prepareV0Prong(prong, time0MUS, trkT)) {
                 resetCovarianceAsTPCRefit(trkT.track);
                 if (trkT.fitTrack(static_cast<int>(trkT.info.size()) - 1, 0, false, false) &&
-                    prop->propagateToAlphaX(trkT.track, nullptr, tpcIn.getAlpha(), tpcIn.getX(), false, par.maxSnp, par.maxStep, 1, corrType)) {
+                    propagateToAlphaXMat(trkT.track, nullptr, tpcIn.getAlpha(), tpcIn.getX(), false, par.maxSnp, par.maxStep, 1, corrType)) {
                   rec.statusT = 2;
                   for (int k = 0; k < 5; ++k) {
                     rec.dparT[k] = static_cast<float>(trkT.track.getParam(k) - prong.tpc.getParam(k));
@@ -2053,6 +2058,10 @@ void AlignmentSpec::processV0Ext()
     mGBLStatVertex.print("Two-prong V0");
   } else {
     mGBLStatSingle.print("Single-track");
+  if (G4ElossTable::instance()) {
+    const auto g4c = g4ElossCounts();
+    LOGP(info, "G4 energy loss: {} propagation segments from the tables, {} with O2's silicon Bethe-Bloch (a material without a curve)", g4c[1], g4c[0]);
+  }
   }
   if (fitFile) {
     fitFile->cd();
@@ -2439,6 +2448,10 @@ void AlignmentSpec::processResidualExt()
   }
   LOGP(info, "Processing stats: {}", mProcessingStats.asString());
   mGBLStatSingle.print("Single-track");
+  if (G4ElossTable::instance()) {
+    const auto g4c = g4ElossCounts();
+    LOGP(info, "G4 energy loss: {} propagation segments from the tables, {} with O2's silicon Bethe-Bloch (a material without a curve)", g4c[1], g4c[0]);
+  }
 }
 
 // One residual track as a collision track: seed = the ITS track at its outer end (covariance reset), the detectors (radial order) append
@@ -2562,6 +2575,10 @@ void AlignmentSpec::process() // collisions
   }
   LOGP(info, "Processing stats: {}", mProcessingStats.asString());
   mGBLStatSingle.print("Single-track");
+  if (G4ElossTable::instance()) {
+    const auto g4c = g4ElossCounts();
+    LOGP(info, "G4 energy loss: {} propagation segments from the tables, {} with O2's silicon Bethe-Bloch (a material without a curve)", g4c[1], g4c[0]);
+  }
   mGBLStatVertex.print("Multi-track ");
   writeMilleRecords(gblTraj);
 }
@@ -2858,6 +2875,10 @@ void AlignmentSpec::initOnFirstTF()
     // per-thread TGeo navigators: mutex-free material queries from the OpenMP regions (serial call, geometry is loaded)
     setGeoMaxThreads<o2::base::GeometryManager>(mNThreads);
   }
+  if (!mParams->g4DedxFile.empty() &&
+      !G4ElossTable::initialise(mParams->g4DedxFile, o2::base::PropagatorD::Instance()->getMatLUT(), mNThreads + 1)) {
+    LOGP(fatal, "AlignParams.g4DedxFile {}: the G4 energy-loss table could not be initialised", mParams->g4DedxFile);
+  }
   buildHierarchy();
   if (mITS) {
     if (!mParams->ITSSensRequest.empty()) {
@@ -3138,7 +3159,7 @@ bool AlignmentSpec::getTransportJacobian(const TrackD& track, double xTo, double
       tmp.invert();
       ref.invert();
     }
-    if (!prop->propagateToAlphaX(tmp, refLin, alphaTo, xTo, false, mParams->maxSnp, mParams->maxStep, 1, static_cast<o2::base::PropagatorD::MatCorrType>(mParams->corrType), nullptr, eLossSign)) {
+    if (!propagateToAlphaXMat(tmp, refLin, alphaTo, xTo, false, mParams->maxSnp, mParams->maxStep, 1, static_cast<o2::base::PropagatorD::MatCorrType>(mParams->corrType), nullptr, eLossSign)) {
       return false;
     }
     p = gbl::Vector5d(tmp.getParams());
@@ -3246,7 +3267,7 @@ double AlignmentSpec::getPathX2X0(const Track& resTrack, int ipStart, int eLossS
       trk.invert();
       inverted = true;
     }
-    if (!prop->propagateToAlphaX(trk, nullptr, frame.alpha, frame.x, false, mParams->maxSnp, mParams->maxStep, 1, static_cast<o2::base::PropagatorD::MatCorrType>(mParams->corrType), &lt, eLossSign)) {
+    if (!propagateToAlphaXMat(trk, nullptr, frame.alpha, frame.x, false, mParams->maxSnp, mParams->maxStep, 1, static_cast<o2::base::PropagatorD::MatCorrType>(mParams->corrType), &lt, eLossSign)) {
       break; // the steps of the trajectory will fail there too
     }
   }
@@ -3261,7 +3282,7 @@ bool AlignmentSpec::needsSplitScatterer(const TrackD& track, const FrameInfoExt&
   TrackD trial = track;
   track::TrackLTIntegral ltTrial;
   ltTrial.setTimeNotNeeded();
-  if (!prop->propagateToAlphaX(trial, nullptr, frame.alpha, frame.x, false, mParams->maxSnp, mParams->maxStep, 1, static_cast<o2::base::PropagatorD::MatCorrType>(mParams->corrType), &ltTrial, eLossSign)) {
+  if (!propagateToAlphaXMat(trial, nullptr, frame.alpha, frame.x, false, mParams->maxSnp, mParams->maxStep, 1, static_cast<o2::base::PropagatorD::MatCorrType>(mParams->corrType), &ltTrial, eLossSign)) {
     return false; // let the real propagation below fail and report it
   }
   const double rPrev = track.getR();
@@ -3462,7 +3483,7 @@ bool AlignmentSpec::fillGBLPoints(Track& resTrack, int ipStart, bool skipFirstMe
           }
         }
         const double rFrom = wTrk.getR();
-        if (!prop->propagateToAlphaX(wTrk, refLin, alphaTo, xTo, false, mParams->maxSnp, mParams->maxStep, 1, static_cast<o2::base::PropagatorD::MatCorrType>(mParams->corrType), &lt, eLossSign)) {
+        if (!propagateToAlphaXMat(wTrk, refLin, alphaTo, xTo, false, mParams->maxSnp, mParams->maxStep, 1, static_cast<o2::base::PropagatorD::MatCorrType>(mParams->corrType), &lt, eLossSign)) {
           ++gblStat.failedProp;
           logFail("step");
           return false;

@@ -16,6 +16,7 @@
 #include "DetectorsBase/Propagator.h"
 #include "MathUtils/Utils.h"
 #include "O2Align/AlignmentTypes.h"
+#include "O2Align/G4Eloss.h"
 #include "O2Align/Params.h"
 #include "O2Align/TrackFit.h"
 #include "O2Align/Detector.h"
@@ -54,7 +55,7 @@ bool Track::fitTrack(int frameStart, int frameStop, bool cropOnFailure, bool res
     if (!frame.isValid()) { // invalid point
       continue;
     }
-    if (!prop->propagateToAlphaX(trFit, refLin, frame.alpha, frame.x, false, params.maxSnp, params.maxStep, 1, static_cast<o2::base::PropagatorD::MatCorrType>(params.corrType), nullptr, eLossSign)) {
+    if (!propagateToAlphaXMat(trFit, refLin, frame.alpha, frame.x, false, params.maxSnp, params.maxStep, 1, static_cast<o2::base::PropagatorD::MatCorrType>(params.corrType), nullptr, eLossSign)) {
       failedFrame = i;
       if (crop) {
         info.resize(frameStart);
