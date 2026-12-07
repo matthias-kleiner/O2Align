@@ -1042,3 +1042,9 @@ Found in a code review of `ea32487`; each one checked on the laptop.
   sub-step (port of gblfit model/G4ElossTable), applied as O2's correctForMaterial does (on the reference track, the momentum scaled for track
   and reference, the energy-loss fluctuation added); the multiple scattering keeps the budget of `corrType`. A material without a curve falls back
   to the silicon Bethe-Bloch; the GBL summary prints both counts.
+
+## 2026-12-07: scattering log term with a floor (`msLogMinX2X0`), charge and beta (as O2 PR #16300)
+
+- O2 PR #16300 review: `msLogWholePath` makes an inner scatterer depend on the material the track crosses later; upstream it is replaced by
+  `msLogMinX2X0` (the x/X0 in the log term is max(x/X0 of the scatterer, floor); 3e-3 keeps the ITS layers, TPC rows get the gas-block factor).
+  Here both exist (`msLogWholePath` kept for the records made with it). The angle has the PDG form: |z| in front, x z²/β² in the log term.
